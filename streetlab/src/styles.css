@@ -12,7 +12,9 @@
   --toolbar-h: 56px;
   --sidebar-w: 268px;
   --panel-w: 312px;
-  --telemetry-h: 180px;
+  /* The shortest strip at which all six widgets still read (the Vehicle
+     card's battery row collides with its label below this). */
+  --telemetry-h: 148px;
 
   /*
    * Two spacing constants carry the whole shell. `--gutter` is the breathing
@@ -95,9 +97,7 @@ canvas {
 /*
  * Collapsing zeroes the track rather than removing it, so the surviving
  * columns keep their identity and the viewport simply claims the space. The
- * panel itself is unmounted in App.tsx; these only retire its track. Set on
- * `.app` (not `.stage`) so the fixed perf overlay, which anchors off
- * `--panel-w`, sees the same numbers.
+ * panel itself is unmounted in App.tsx; these only retire its track.
  */
 .app.is-scenarios-collapsed { --sidebar-w: 0px; }
 .app.is-inspector-collapsed { --panel-w: 0px; }
@@ -109,6 +109,9 @@ canvas {
   min-height: 0;
   display: flex;
   padding: var(--gutter);
+  /* Where overlays sit inside the 3D view: the gutter, the viewport's 1px
+     border, then the 12px the stats chip uses. */
+  --overlay-inset: calc(var(--gutter) + 13px);
 }
 
 /* ------------------------------------------------------------------ */
@@ -269,8 +272,8 @@ canvas {
 }
 
 .attention-banner {
-  position: fixed;
-  top: calc(var(--toolbar-h) + var(--gutter) + 13px);
+  position: absolute;
+  top: var(--overlay-inset);
   left: 50%;
   transform: translateX(-50%);
   z-index: 61;
@@ -301,8 +304,8 @@ canvas {
 }
 
 .session-notice {
-  position: fixed;
-  top: calc(var(--toolbar-h) + var(--gutter) + 13px);
+  position: absolute;
+  top: var(--overlay-inset);
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
@@ -325,13 +328,11 @@ canvas {
 }
 
 .perf-overlay {
-  position: fixed;
-  /* Inside the viewport, on the same inset as the stats chip opposite it —
-     12px, plus the viewport's own 1px border, since this is fixed to the
-     window rather than absolute within the frame. Anchored off `--panel-w` so
-     it follows the inspector when it folds instead of sitting on the panel. */
-  top: calc(var(--toolbar-h) + var(--gutter) + 13px);
-  right: calc(var(--panel-w) + var(--gutter) + 13px);
+  position: absolute;
+  /* Bottom-left, stacked above the stats chip, so it never shares the
+     top-right corner with Help. */
+  left: var(--overlay-inset);
+  bottom: calc(var(--overlay-inset) + 30px);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -420,8 +421,16 @@ canvas {
 /* Toolbar                                                             */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Brand, transport, status, right: the status zone takes what is left and
+ * centres in it. Every item in it has a fixed width, so a number changing
+ * width (or the set-speed cluster mounting) cannot slide its neighbours. As
+ * the window narrows, detail drops in a fixed order (the media queries after
+ * the toolbar rules) so the row always fits.
+ */
 .toolbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 0 var(--pad-panel);
@@ -437,13 +446,13 @@ canvas {
 }
 
 .toolbar-group--status {
-  flex: 1;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .toolbar-group--right {
-  gap: 8px;
+  gap: 6px;
 }
 
 .brand {
@@ -527,7 +536,7 @@ canvas {
 }
 
 .drive-mode {
-  padding: 4px 10px;
+  padding: 4px 9px;
   border: 0;
   border-radius: var(--r-pill, 999px);
   background: transparent;
@@ -553,6 +562,11 @@ canvas {
   color: #15803d;
 }
 
+.set-speed-slot {
+  flex: none;
+  width: 99px;
+}
+
 .set-speed {
   display: flex;
   align-items: baseline;
@@ -574,16 +588,24 @@ canvas {
 
 .readout {
   display: flex;
+  flex: none;
   align-items: baseline;
   gap: 4px;
+  white-space: nowrap;
 }
+
+/* Floors that fit what each shows in normal driving ("88 mph · R", "12.3 km ·
+   ETA 14:10", "99.9s TTC"), so a changing digit never moves a neighbour. */
+.readout--speed { min-width: 72px; }
+.readout--trip { min-width: 116px; }
+.readout--ttc { min-width: 76px; }
 
 .readout-value {
   font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  min-width: 30px;
+  min-width: 3ch;
   text-align: right;
 }
 
@@ -594,14 +616,9 @@ canvas {
   letter-spacing: 0.02em;
 }
 
-/* "km · lap 2" / "km · ETA 4:10" must read as one line, never stack. */
-.readout--trip .readout-unit {
-  white-space: nowrap;
-}
-
 .readout--ttc .readout-value {
   color: var(--c-text-muted, #5f6e80);
-  min-width: 44px;
+  min-width: 4ch;
 }
 
 .readout--ttc.is-critical .readout-value {
@@ -610,6 +627,8 @@ canvas {
 
 .mode-chip {
   display: flex;
+  flex: none;
+  width: 124px;
   flex-direction: column;
   line-height: 1.2;
   padding: 4px 12px;
@@ -648,13 +667,15 @@ canvas {
 .mode-chip-title {
   font-size: 11.5px;
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--c-accent-dark, #0a8da0);
 }
 
 .mode-chip-sub {
   font-size: 10px;
   color: var(--c-text-faint, #9aa7b6);
-  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -666,10 +687,31 @@ canvas {
   border: 1px solid var(--c-border, #e4e9f0);
   font: 500 10px/1.4 var(--font-mono, monospace);
   color: var(--c-text-faint, #9aa7b6);
-  max-width: 150px;
+  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The status dot stays when the label drops at narrow widths. */
+.link-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.link-chip::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.link-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .link-chip--open {
@@ -744,6 +786,36 @@ canvas {
   background: var(--c-accent-soft, #e1f6f9);
   color: var(--c-accent-dark, #0a8da0);
   font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ */
+/* Toolbar drop order                                                  */
+/* ------------------------------------------------------------------ */
+/* Each step fires just above the width the row needs without it, measured
+   in Cruise (set-speed mounted) with a long scenario name and "Connecting to
+   backend…" in the link chip. Least useful first: the scene name (still the
+   brand's tooltip and the sidebar's active card), the trip's ETA, the link
+   label (its dot stays), menu labels (icons keep their names), then whole
+   readouts the telemetry strip also shows. Remeasure before changing an
+   item's width. */
+@media (max-width: 1619px) { .brand-sub { display: none; } }
+@media (max-width: 1549px) {
+  .readout-extra { display: none; }
+  .readout--trip { min-width: 0; }
+}
+@media (max-width: 1494px) { .link-chip-label { display: none; } }
+@media (max-width: 1399px) { .menu-label { display: none; } }
+@media (max-width: 1279px) { .readout--trip { display: none; } }
+@media (max-width: 1209px) { .readout--ttc { display: none; } }
+@media (max-width: 1119px) { .mode-chip { display: none; } }
+@media (max-width: 985px) { .readout--speed { display: none; } }
+@media (max-width: 899px) {
+  .toolbar { column-gap: 8px; }
+  .toolbar-group--right { gap: 2px; }
+  .brand-text { display: none; }
+  .drive-mode { padding: 4px 6px; }
+  .menu-trigger { padding: 0 7px; }
+  .menu-trigger > svg:last-child { display: none; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1758,14 +1830,6 @@ canvas {
     width: 48px;
     height: 42px;
   }
-  /* Narrow it, do NOT hide it. `.brand-sub` is the only place the toolbar
-     names the running scene, and `.brand` carries no title, so hiding it here
-     meant that below 1320 the app stopped saying what it was simulating —
-     the name survived only in the sidebar's active card, and collapsing the
-     sidebar at 1180 left nothing on screen identifying the scene at all.
-     130px -> 92px buys back the space the hide was after; the toolbar is a
-     full-width row and was never the thing the breakpoint was short of. */
-  .brand-sub { max-width: 92px; }
   /* Four labelled tabs no longer fit the narrower panel; the icons carry it,
      with the full name on the button's title and accessible name. */
   .panel-tab span { display: none; }
@@ -1829,9 +1893,9 @@ canvas {
 }
 
 .ack-toast-region {
-  position: fixed;
-  top: calc(var(--toolbar-h) + var(--gutter) + 13px);
-  left: calc(var(--sidebar-w) + var(--gutter) + 13px);
+  position: absolute;
+  top: var(--overlay-inset);
+  left: var(--overlay-inset);
   z-index: 40;
   pointer-events: none;
 }
@@ -1860,12 +1924,12 @@ canvas {
 .ack-toast--error code { background: var(--c-danger-soft, #fdecec); color: #b3363a; }
 
 .help-dialog {
-  position: fixed;
-  top: calc(var(--toolbar-h) + var(--gutter) + 13px);
-  right: calc(var(--panel-w) + var(--gutter) + 13px);
+  position: absolute;
+  top: var(--overlay-inset);
+  right: var(--overlay-inset);
   z-index: 45;
-  width: 320px;
-  max-height: calc(100vh - var(--toolbar-h) - 2 * var(--gutter) - 26px);
+  width: min(320px, calc(100% - 2 * var(--overlay-inset)));
+  max-height: calc(100% - 2 * var(--overlay-inset));
   overflow: auto;
   padding: 12px 14px;
   border-radius: var(--r-md, 8px);
@@ -1928,22 +1992,38 @@ canvas {
   pointer-events: none;
 }
 
+/* One line in the bottom-right corner (the stats chip owns bottom-left), so
+   it never sits on the car. It dims a few seconds after the mode changes and
+   comes back under the pointer. */
 .drive-hint {
+  position: absolute;
+  right: var(--overlay-inset);
+  bottom: var(--overlay-inset);
+  z-index: 5;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  justify-content: center;
   gap: 8px;
+  max-width: calc(100% - 2 * var(--overlay-inset));
   margin: 0;
-  padding: 6px 8px 6px 12px;
+  padding: 4px 4px 4px 12px;
   border-radius: var(--r-pill, 999px);
   background: rgba(22, 25, 29, 0.62);
   color: #fff;
   font-size: 12px;
   font-weight: 500;
-  text-align: center;
-  pointer-events: auto;
+  white-space: nowrap;
   backdrop-filter: blur(6px);
+  transition: opacity 400ms ease;
+}
+
+.drive-hint.is-faded { opacity: 0.35; }
+.drive-hint:hover,
+.drive-hint:focus-within { opacity: 1; }
+
+.drive-hint-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .blind-spots {
@@ -1986,13 +2066,16 @@ canvas {
 }
 
 .drive-pad-toggle {
-  padding: 3px 9px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: var(--r-pill, 999px);
+  border-radius: 50%;
   background: transparent;
   color: inherit;
-  font: inherit;
-  font-size: 11px;
   cursor: pointer;
 }
 

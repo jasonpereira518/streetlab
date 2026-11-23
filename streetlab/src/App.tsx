@@ -91,15 +91,17 @@ export default function App() {
           <PanelHandle panel="scenarios" edge="left" />
           <PanelHandle panel="inspector" edge="right" />
           <PanelHandle panel="telemetry" edge="bottom" />
+          {/* Overlays over the 3D view: anchored to it, not the window, so
+              folding a panel moves them with the view. */}
+          <PerfOverlay />
+          <AckToast />
+          <AttentionBanner />
+          <HelpDialog />
+          <SessionNoticeBanner />
         </main>
         {!collapsed.inspector && <RightPanel />}
       </div>
       {!collapsed.telemetry && <TelemetryRow />}
-      <PerfOverlay />
-      <AckToast />
-      <AttentionBanner />
-      <HelpDialog />
-      <SessionNoticeBanner />
       {boot === 'ready' && !failure && <QueueOverlay onUseMock={useMock} />}
       {boot === 'ready' && failure && (
         <ConnectionErrorOverlay

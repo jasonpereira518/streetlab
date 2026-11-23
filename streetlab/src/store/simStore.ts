@@ -463,6 +463,23 @@ export const RUN_HISTORY_CAP = 5;
  */
 export type PanelId = 'scenarios' | 'inspector' | 'telemetry';
 
+const COLLAPSED_KEY = 'streetlab.collapsed';
+
+/** Collapse state survives a reload; anything unreadable means all open. */
+function loadCollapsed(): Record<PanelId, boolean> {
+  let v: Partial<Record<PanelId, unknown>> | null = null;
+  try {
+    v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? 'null');
+  } catch {
+    // Storage blocked or corrupt: start with every panel open.
+  }
+  return {
+    scenarios: v?.scenarios === true,
+    inspector: v?.inspector === true,
+    telemetry: v?.telemetry === true,
+  };
+}
+
 export interface SimStoreState {
   /* connection */
   status: ConnectionStatus;
@@ -600,6 +617,8 @@ export interface SimStoreState {
   setPerceptionMode(mode: PerceptionMode): void;
   setRightTab(tab: RightTab): void;
   togglePanel(panel: PanelId): void;
+  /** Focus: fold every panel away, or bring them all back if none is open. */
+  toggleFocus(): void;
   togglePerfOverlay(): void;
   setHelpOpen(open: boolean): void;
   resetSim(): void;
@@ -625,6 +644,11 @@ let commandSeq = 0;
 /** Bounds `addressSuggestions` the same way `commandLog`'s `.slice(0, 50)`
  * bounds itself — small, since only the two search fields ever populate it. */
 const MAX_ADDRESS_SUGGESTIONS = 8;
+
+/** The inspector unfolded, keeping the object when it already was. */
+function withInspector(c: Record<PanelId, boolean>): Record<PanelId, boolean> {
+  return c.inspector ? { ...c, inspector: false } : c;
+}
 
 export const useSimStore = create<SimStoreState>((set, get) => ({
   status: 'idle',
@@ -659,7 +683,7 @@ export const useSimStore = create<SimStoreState>((set, get) => ({
   params: { ...DEFAULT_PARAMS },
   cameraView: 'chase',
   rightTab: 'parameters',
-  collapsed: { scenarios: false, inspector: false, telemetry: false },
+  collapsed: loadCollapsed(),
   perfOverlayVisible: false,
   helpOpen: false,
   refreshPending: false,
@@ -800,7 +824,7 @@ export const useSimStore = create<SimStoreState>((set, get) => ({
   },
 
   loadPreset(presetId, seed) {
-    set({ activePresetId: presetId, rightTab: 'run' });
+    set((s) => ({ activePresetId: presetId, rightTab: 'run', collapsed: withInspector(s.collapsed) }));
     get().send({
       cmd: 'load_preset',
       preset_id: presetId,
@@ -849,11 +873,19 @@ export const useSimStore = create<SimStoreState>((set, get) => ({
   },
 
   setRightTab(tab) {
-    set({ rightTab: tab });
+    // Picking a tab has to show it, or Settings does nothing while folded.
+    set((s) => ({ rightTab: tab, collapsed: withInspector(s.collapsed) }));
   },
 
   togglePanel(panel) {
     set((s) => ({ collapsed: { ...s.collapsed, [panel]: !s.collapsed[panel] } }));
+  },
+
+  toggleFocus() {
+    set((s) => {
+      const fold = Object.values(s.collapsed).some((c) => !c);
+      return { collapsed: { scenarios: fold, inspector: fold, telemetry: fold } };
+    });
   },
 
   togglePerfOverlay() {
@@ -967,6 +999,15 @@ export const useSimStore = create<SimStoreState>((set, get) => ({
     get().setDriveMode(cruise.mode, mps);
   },
 }));
+
+useSimStore.subscribe((s, prev) => {
+  if (s.collapsed === prev.collapsed) return;
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(s.collapsed));
+  } catch {
+    // Storage blocked or full: collapse state lasts for this session only.
+  }
+});
 
 /* ------------------------------------------------------------------ */
 /* Message routing                                                     */
