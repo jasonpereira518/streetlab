@@ -91,7 +91,7 @@ const browser = await chromium.launch({ args: LAUNCH_ARGS });
   await page.waitForTimeout(1500);
 
   const baseline = await orangePixels(page);
-  await page.getByText('Inject cut-in hazard').click();
+  await page.getByRole('button', { name: 'Cut-in', exact: true }).click();
 
   let last = baseline;
   for (let i = 0; i < 24 && last <= baseline + 200; i++) {
