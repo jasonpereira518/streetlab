@@ -20,10 +20,12 @@
  * frame in the past, and interpolates between the two frames bracketing it.
  * The cost is that buffered latency: ~25 ms on a steady stream, more on one
  * whose delivery is uneven (see `GAP_DECAY`), which is the standard price for
- * smooth playback of a discretely-sampled stream. Traffic agents already solve the
- * same problem their own way (a critically-damped follow in `agents.ts`); the
- * ego was the one moving object left snapping, which is exactly why it was
- * the one that looked wrong.
+ * smooth playback of a discretely-sampled stream.
+ *
+ * Everything else that moves rides the same clock: the sample carries the two
+ * frames it sits between and how far along it is, and traffic, detection
+ * outlines and hazard boxes interpolate their own poses with `poseBetween`.
+ * One clock for all of them is what keeps an outline locked to its car.
  */
 import type { Pose, StateUpdate, Vec2 } from '../schema';
 import { angleDelta, clamp, damp, lerp } from '../units';
@@ -42,11 +44,15 @@ export interface RenderSample {
    * had just been made smooth.
    */
   plan: Vec2[];
-}
-
-interface Keyframe extends RenderSample {
-  /** Sim time, seconds. */
-  t: number;
+  /**
+   * The frames the clock sits between, and how far from `prev` to `next` it
+   * is. At either end of the history `prev === next` and `u` is 0. Anything
+   * drawn off a frame (traffic, detections, signals, lamps) reads `next`, and
+   * anything that moves interpolates from `prev` with `poseBetween`.
+   */
+  prev: StateUpdate;
+  next: StateUpdate;
+  u: number;
 }
 
 /**
@@ -100,18 +106,6 @@ const CLOCK_SMOOTHING = 0.1;
  */
 const RESYNC_S = 0.5;
 
-function keyframe(frame: StateUpdate): Keyframe {
-  const { ego } = frame;
-  return {
-    t: frame.t,
-    pose: { x: ego.pose.x, y: ego.pose.y, heading: ego.pose.heading },
-    speed_mps: ego.speed_mps,
-    steering_angle: ego.steering_angle,
-    accel_mps2: ego.accel_mps2,
-    plan: frame.plan.polyline,
-  };
-}
-
 /**
  * Blend two plan polylines vertex by vertex. Both are the same fixed number
  * of points sampled at the same fixed arc-length step, differing only in
@@ -121,44 +115,65 @@ function keyframe(frame: StateUpdate): Keyframe {
  * one case where the vertices are not comparable, so the newer plan is taken
  * whole.
  */
-function blendPlan(a: Vec2[], b: Vec2[], u: number): Vec2[] {
+function blendPlan(a: Vec2[], b: Vec2[], u: number, out: Vec2[]): Vec2[] {
   if (a.length !== b.length) return b;
-  const out: Vec2[] = new Array(a.length);
+  out.length = a.length;
   for (let i = 0; i < a.length; i++) {
-    out[i] = [lerp(a[i][0], b[i][0], u), lerp(a[i][1], b[i][1], u)];
+    const v = (out[i] ??= [0, 0]);
+    v[0] = lerp(a[i][0], b[i][0], u);
+    v[1] = lerp(a[i][1], b[i][1], u);
   }
   return out;
 }
 
-function snapshot(k: Keyframe): RenderSample {
-  return {
-    pose: { ...k.pose },
-    speed_mps: k.speed_mps,
-    steering_angle: k.steering_angle,
-    accel_mps2: k.accel_mps2,
-    plan: k.plan,
-  };
+/** Short way around: a car crossing due west must not sweep back through zero on the way from +pi to -pi. */
+function lerpPose(a: Pose, b: Pose, u: number, out: Pose): Pose {
+  out.x = lerp(a.x, b.x, u);
+  out.y = lerp(a.y, b.y, u);
+  out.heading = a.heading + angleDelta(b.heading, a.heading) * u;
+  return out;
 }
 
-function blend(a: Keyframe, b: Keyframe, u: number): RenderSample {
-  return {
-    pose: {
-      x: lerp(a.pose.x, b.pose.x, u),
-      y: lerp(a.pose.y, b.pose.y, u),
-      // Short way around: a car crossing due west must not sweep back
-      // through zero on the way from +pi to -pi.
-      heading: a.pose.heading + angleDelta(b.pose.heading, a.pose.heading) * u,
-    },
-    speed_mps: lerp(a.speed_mps, b.speed_mps, u),
-    steering_angle: lerp(a.steering_angle, b.steering_angle, u),
-    accel_mps2: lerp(a.accel_mps2, b.accel_mps2, u),
-    plan: blendPlan(a.plan, b.plan, u),
-  };
+/**
+ * The pose of `cur` (entry `i` of the `next` frame's list) at `u` of the way
+ * from the `prev` frame. Lists are usually in the same order frame to frame,
+ * so the same index is tried first. An id missing from `prev` has just
+ * arrived and snaps to where it is.
+ */
+export function poseBetween(
+  prevList: readonly { id: string; pose: Pose }[],
+  cur: { id: string; pose: Pose },
+  i: number,
+  u: number,
+  out: Pose,
+): Pose {
+  let p: { id: string; pose: Pose } | undefined = prevList[i];
+  if (p?.id !== cur.id) {
+    p = undefined;
+    // ponytail: linear scan per reordered entry, O(n^2) if a whole list
+    // reshuffles; build an id->index Map per frame if agent counts reach the hundreds.
+    for (const q of prevList) {
+      if (q.id === cur.id) {
+        p = q;
+        break;
+      }
+    }
+  }
+  return lerpPose(p ? p.pose : cur.pose, cur.pose, u, out);
 }
 
 export class RenderTimeline {
   /** Ascending by `t`, newest last, at most `HISTORY` long. */
-  private frames: Keyframe[] = [];
+  private frames: StateUpdate[] = [];
+  /**
+   * Returned by every `sample()`, overwritten by the next: read it, don't
+   * keep it. One per display frame was the allocation this replaces.
+   */
+  private readonly out = {
+    pose: { x: 0, y: 0, heading: 0 },
+    plan: [] as Vec2[],
+  } as RenderSample;
+  private readonly planBuf: Vec2[] = [];
   private clock = 0;
   private locked = false;
   private interval = INITIAL_INTERVAL_S;
@@ -185,7 +200,9 @@ export class RenderTimeline {
     // Read before the duplicate check: a paused server re-sends one frame,
     // so the first frame that says so may well be a duplicate.
     this.paused = !!frame.paused;
-    const next = keyframe(frame);
+    // Only `t` is read here: tests push partial frames, so anything else
+    // (agents, detections) is read when sampled, never on arrival.
+    const next = frame;
     const latest = this.frames[this.frames.length - 1];
     if (latest) {
       const dt = next.t - latest.t;
@@ -241,17 +258,30 @@ export class RenderTimeline {
   sampleAt(t: number): RenderSample | null {
     const { frames } = this;
     if (frames.length === 0) return null;
-    if (frames.length === 1 || t <= frames[0].t) return snapshot(frames[0]);
+    if (frames.length === 1 || t <= frames[0].t) return this.fill(frames[0], frames[0], 0);
     const last = frames[frames.length - 1];
-    if (t >= last.t) return snapshot(last);
+    if (t >= last.t) return this.fill(last, last, 0);
 
     for (let i = frames.length - 2; i >= 0; i--) {
       const a = frames[i];
       if (t < a.t) continue;
       const b = frames[i + 1];
-      return blend(a, b, clamp((t - a.t) / (b.t - a.t), 0, 1));
+      return this.fill(a, b, clamp((t - a.t) / (b.t - a.t), 0, 1));
     }
-    return snapshot(frames[0]);
+    return this.fill(frames[0], frames[0], 0);
+  }
+
+  private fill(a: StateUpdate, b: StateUpdate, u: number): RenderSample {
+    const s = this.out;
+    lerpPose(a.ego.pose, b.ego.pose, u, s.pose);
+    s.speed_mps = lerp(a.ego.speed_mps, b.ego.speed_mps, u);
+    s.steering_angle = lerp(a.ego.steering_angle, b.ego.steering_angle, u);
+    s.accel_mps2 = lerp(a.ego.accel_mps2, b.ego.accel_mps2, u);
+    s.plan = a === b ? b.plan.polyline : blendPlan(a.plan.polyline, b.plan.polyline, u, this.planBuf);
+    s.prev = a;
+    s.next = b;
+    s.u = u;
+    return s;
   }
 
   /** Drop all history — a new scene has nothing to interpolate from. */

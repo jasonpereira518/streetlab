@@ -18,8 +18,9 @@
  */
 import * as THREE from 'three/webgpu';
 import { float, min, smoothstep, uniform, uv } from 'three/tsl';
-import type { Detection } from '../schema';
+import type { Detection, Pose } from '../schema';
 import { CH } from './layers';
+import { poseBetween } from './renderTimeline';
 import type { HeightFn } from './terrain';
 
 /** Distinct from the hazard overlay's orange and the plan ribbon's blue. */
@@ -59,6 +60,7 @@ export function createShadowBoxes(
   boxMat.opacityNode = edge;
 
   const boxes: THREE.Mesh[] = [];
+  const pose: Pose = { x: 0, y: 0, heading: 0 };
 
   function boxAt(i: number): THREE.Mesh {
     let box = boxes[i];
@@ -72,23 +74,29 @@ export function createShadowBoxes(
     return box;
   }
 
-  function update(detections: Detection[] | null, ground: HeightFn | null = null): void {
+  /** `prev` and `u` interpolate each box as `TrafficFleet.update` does its car. */
+  function update(
+    detections: Detection[] | null,
+    ground: HeightFn | null = null,
+    prev: Detection[] | null = detections,
+    u = 1,
+  ): void {
     const list = detections ?? [];
 
-    list.forEach((det, i) => {
+    for (let i = 0; i < list.length; i++) {
+      const det = list[i];
       const box = boxAt(i);
-      const x = det.pose.x;
-      const z = -det.pose.y;
+      const p = poseBetween(prev ?? list, det, i, u, pose);
 
       box.visible = true;
-      box.position.set(x, (ground ? ground(det.pose.x, det.pose.y) : 0) + det.size.height / 2, z);
-      box.rotation.y = det.pose.heading;
+      box.position.set(p.x, (ground ? ground(p.x, p.y) : 0) + det.size.height / 2, -p.y);
+      box.rotation.y = p.heading;
       box.scale.set(
         det.size.length + PAD * 2,
         det.size.height + PAD,
         det.size.width + PAD * 2,
       );
-    });
+    }
 
     for (let i = list.length; i < boxes.length; i++) boxes[i].visible = false;
   }

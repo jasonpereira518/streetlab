@@ -571,18 +571,25 @@ function mount(
   let sinceCaptureMs = 0;
   let captureSeq = 0;
 
+  // `frame` is the newest arrival; `sample.next` is the frame the playback
+  // clock is heading for. Everything drawn in the world reads the sample, so
+  // traffic, its outlines and its hazard boxes sit on the ego's clock.
   const applyFrame = (frame: StateUpdate, sample: RenderSample, dt: number) => {
-    ego.setSize(frame.ego.size);
+    const { prev, next, u } = sample;
+    ego.setSize(next.ego.size);
     const egoGround = world ? world.groundFor(sample.pose.heading) : ground_;
     ego.setPose(sample.pose, egoGround);
     ego.setAttitude(sample.steering_angle, sample.accel_mps2);
     // The attention stop keeps the hazards on until the driver takes over.
     egoLights.force(useSimStore.getState().attention.stage === 'stopping');
+    // The newest arrival, not `next`: this latch reads the event stream, and
+    // events ride whichever frame was sent -- including a same-`t` re-send
+    // the timeline drops as a duplicate.
     lampSignal = egoLights.update(frame);
     ego.update(
       sample.speed_mps,
       sample.steering_angle,
-      frame.ego.brake,
+      next.ego.brake,
       lampSignal,
       performance.now() / 1000,
       dt,
@@ -597,14 +604,14 @@ function mount(
         dt,
       );
     }
-    fleet.update(frame.world_agents, dt, world ? world.groundFor : null);
-    fleet.setEmergency(new Set(frame.detections.filter((d) => d.emergency).map((d) => d.id)), performance.now() / 1000);
+    fleet.update(next.world_agents, world ? world.groundFor : null, prev.world_agents, u);
+    fleet.setEmergency(new Set(next.detections.filter((d) => d.emergency).map((d) => d.id)), performance.now() / 1000);
     ribbon.update(sample.plan, ground_);
-    ribbon.setIntent(frame.plan.maneuver);
-    hazards.update(frame.detections, cam.camera, ground_);
-    shadowBoxes.update(frame.detections_shadow, ground_);
-    perceivedBoxes.update(frame.detections, ground_);
-    world?.updateSignals(frame.signals, frame.t);
+    ribbon.setIntent(next.plan.maneuver);
+    hazards.update(next.detections, cam.camera, ground_, prev.detections, u);
+    shadowBoxes.update(next.detections_shadow, ground_, prev.detections_shadow, u);
+    perceivedBoxes.update(next.detections, ground_, prev.detections, u);
+    world?.updateSignals(next.signals, next.t);
 
     // Keep the shadow frustum centred on the car so a 160 m box is enough.
     sunTarget.position.set(
