@@ -484,6 +484,14 @@ export type PanelId = 'scenarios' | 'inspector' | 'telemetry';
 
 const COLLAPSED_KEY = 'streetlab.collapsed';
 
+/**
+ * Below this width the side panels are drawers over the 3D view (styles.css
+ * has the same number): one open at a time, both shut on a first visit.
+ */
+export const DRAWER_QUERY = '(max-width: 1099px)';
+export const isDrawerWidth = (): boolean =>
+  typeof window !== 'undefined' && Boolean(window.matchMedia?.(DRAWER_QUERY).matches);
+
 /** Collapse state survives a reload; anything unreadable means all open. */
 function loadCollapsed(): Record<PanelId, boolean> {
   let v: Partial<Record<PanelId, unknown>> | null = null;
@@ -492,11 +500,21 @@ function loadCollapsed(): Record<PanelId, boolean> {
   } catch {
     // Storage blocked or corrupt: start with every panel open.
   }
+  // No saved choice on a tablet: start with the road, not two drawers over it.
+  const drawers = v === null && isDrawerWidth();
   return {
-    scenarios: v?.scenarios === true,
-    inspector: v?.inspector === true,
+    scenarios: drawers || v?.scenarios === true,
+    inspector: drawers || v?.inspector === true,
     telemetry: v?.telemetry === true,
   };
+}
+
+/** Opening one drawer shuts the other; a wide window keeps both. */
+function oneDrawer(c: Record<PanelId, boolean>, opened: PanelId): Record<PanelId, boolean> {
+  if (!isDrawerWidth()) return c;
+  if (opened === 'scenarios' && !c.scenarios && !c.inspector) return { ...c, inspector: true };
+  if (opened === 'inspector' && !c.inspector && !c.scenarios) return { ...c, scenarios: true };
+  return c;
 }
 
 export interface SimStoreState {
@@ -638,6 +656,8 @@ export interface SimStoreState {
   togglePanel(panel: PanelId): void;
   /** Focus: fold every panel away, or bring them all back if none is open. */
   toggleFocus(): void;
+  /** Tablet drawers: shut both side panels (the scrim, Escape). */
+  closeDrawers(): void;
   togglePerfOverlay(): void;
   setHelpOpen(open: boolean): void;
   resetSim(): void;
@@ -666,7 +686,7 @@ const MAX_ADDRESS_SUGGESTIONS = 8;
 
 /** The inspector unfolded, keeping the object when it already was. */
 function withInspector(c: Record<PanelId, boolean>): Record<PanelId, boolean> {
-  return c.inspector ? { ...c, inspector: false } : c;
+  return oneDrawer(c.inspector ? { ...c, inspector: false } : c, 'inspector');
 }
 
 export const useSimStore = create<SimStoreState>((set, get) => ({
@@ -897,7 +917,15 @@ export const useSimStore = create<SimStoreState>((set, get) => ({
   },
 
   togglePanel(panel) {
-    set((s) => ({ collapsed: { ...s.collapsed, [panel]: !s.collapsed[panel] } }));
+    set((s) => ({ collapsed: oneDrawer({ ...s.collapsed, [panel]: !s.collapsed[panel] }, panel) }));
+  },
+
+  closeDrawers() {
+    set((s) =>
+      s.collapsed.scenarios && s.collapsed.inspector
+        ? {}
+        : { collapsed: { ...s.collapsed, scenarios: true, inspector: true } },
+    );
   },
 
   toggleFocus() {

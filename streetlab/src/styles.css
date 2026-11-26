@@ -1886,6 +1886,67 @@ canvas {
 }
 
 /* ------------------------------------------------------------------ */
+/* Tablet: drawers (below 1100px, DRAWER_QUERY in simStore.ts)          */
+/* ------------------------------------------------------------------ */
+/* The side tracks go to zero for good and each panel, when open, lies over
+   the 3D view instead of squeezing it: at these widths two docked panels
+   left the road a strip. One drawer at a time (simStore `oneDrawer`). */
+.drawer-scrim { display: none; }
+@media (max-width: 1099px) {
+  .app { --sidebar-w: 0px; --panel-w: 0px; }
+  .stage { position: relative; }
+  .sidebar,
+  .panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: var(--z-panel);
+    box-shadow: var(--sh-raised);
+    transition: translate var(--dur-panel) var(--ease-out);
+  }
+  /* No seam to straddle: the handles stay at the stage's edges, open or not. */
+  .rail--left { left: 4px; }
+  .rail--right { right: 4px; }
+  .sidebar { left: 0; width: min(268px, 85vw); }
+  .panel { right: 0; width: min(312px, 85vw); }
+  @starting-style {
+    .sidebar { translate: -100% 0; }
+    .panel { translate: 100% 0; }
+  }
+  .drawer-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--z-panel) - 1);
+    background: color-mix(in srgb, var(--c-text) 22%, transparent);
+  }
+
+  /* Six cards at 1/6 of a tablet are ~110px and unreadable: they keep a
+     readable width and the strip scrolls sideways, a card at a time. */
+  .telemetry {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(176px, 1fr);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: var(--gutter);
+  }
+  .tcard { scroll-snap-align: start; }
+}
+
+/* Free-orbit drags on a touch screen move the camera, not the page. */
+.viewport-canvas { touch-action: none; }
+
+.phone-preview {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--c-border);
+}
+
+/* ------------------------------------------------------------------ */
 /* Pointer target sizes (WCAG 2.2 AA, 2.5.8)                           */
 /* ------------------------------------------------------------------ */
 /* Three controls are drawn smaller than the 24px minimum. Their SIZE is

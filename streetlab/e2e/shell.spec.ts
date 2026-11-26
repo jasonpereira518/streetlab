@@ -174,6 +174,50 @@ for (const width of [768, 1024, 1180, 1280, 1440, 1920]) {
   });
 }
 
+test('below 1100px the side panels are drawers, one at a time', async ({ page }) => {
+  const spill = () => page.evaluate(() => document.querySelector('.app')!.scrollWidth - innerWidth);
+  for (const width of [768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    // Narrowing into drawer width shuts both: the road gets the whole stage.
+    await expect(page.locator('.sidebar')).toHaveCount(0);
+    await expect(page.locator('.panel')).toHaveCount(0);
+    const stage = (await box(page, '.stage'))!;
+    const main = (await box(page, '.stage-main'))!;
+    expect(Math.round(main.width), `viewport fills the stage at ${width}`).toBe(Math.round(stage.width));
+    expect(await spill(), `closed at ${width}`).toBe(0);
+
+    await page.getByTestId('toggle-scenarios').click();
+    await expect(page.locator('.sidebar')).toBeVisible();
+    await expect(page.locator('.drawer-scrim')).toBeVisible();
+    // Over the road, not beside it.
+    expect(Math.round((await box(page, '.stage-main'))!.width)).toBe(Math.round(stage.width));
+    expect(await spill(), `sidebar open at ${width}`).toBe(0);
+
+    // Settings sits in the toolbar, above the scrim: opening the inspector
+    // from there shuts the sidebar.
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.locator('.panel')).toBeVisible();
+    await expect(page.locator('.sidebar')).toHaveCount(0);
+    expect(await spill(), `inspector open at ${width}`).toBe(0);
+
+    await page.locator('.drawer-scrim').click({ position: { x: 8, y: 200 } });
+    await expect(page.locator('.panel')).toHaveCount(0);
+    await expect(page.locator('.drawer-scrim')).toHaveCount(0);
+  }
+});
+
+test('a phone gets a notice it can step past, once per tab', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  const notice = page.getByTestId('phone-notice');
+  await expect(notice).toBeVisible();
+  await notice.getByRole('button', { name: 'Continue anyway' }).click();
+  await expect(notice).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.viewport')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
 test('the inspector tabs fit their strip at both panel widths', async ({ page }) => {
   const overflows = async () =>
     page.evaluate(() => {
