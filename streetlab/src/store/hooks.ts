@@ -84,7 +84,14 @@ export function useFrameValue<T>(
     // -Infinity, not 0: the first frame after subscribing must be published
     // immediately rather than waiting out one throttle window.
     let last = -Infinity;
-    return frameBus.subscribe((frame) => {
+    // A reset (new session, restart) drops the previous scenario's value, so
+    // a readout shows a dash rather than a stale number until the next frame.
+    const offReset = frameBus.onReset(() => {
+      last = -Infinity;
+      valueRef.current = null;
+      setValue(null);
+    });
+    const offFrame = frameBus.subscribe((frame) => {
       const now = performance.now();
       if (now - last < interval) return;
       last = now;
@@ -94,6 +101,10 @@ export function useFrameValue<T>(
       valueRef.current = next;
       setValue(next);
     });
+    return () => {
+      offReset();
+      offFrame();
+    };
   }, [hz]);
 
   return value;
@@ -127,17 +138,22 @@ export interface CanvasDrawArgs {
 }
 
 /**
- * Mount a device-pixel-ratio-correct 2D canvas that redraws every animation
- * frame from the newest simulator frame. The component itself never re-renders.
+ * Mount a device-pixel-ratio-correct 2D canvas that redraws from the newest
+ * simulator frame. The component itself never re-renders. A widget is drawn
+ * only when a new frame has arrived or its size changed, unless `animated`
+ * (it moves on `time`/`dt` between frames too).
  */
 export function useTelemetryCanvas(
   draw: (args: CanvasDrawArgs) => void,
+  { animated = false }: { animated?: boolean } = {},
 ): React.RefObject<HTMLCanvasElement> {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef(draw);
   const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
   const timeRef = useRef(0);
   const frameRef = useFrameRef();
+  /** What the canvas last showed; a repeat of both skips the draw. */
+  const drawnRef = useRef<{ frame: StateUpdate | null; size: object | null }>({ frame: null, size: null });
 
   useLayoutEffect(() => {
     drawRef.current = draw;
@@ -187,6 +203,10 @@ export function useTelemetryCanvas(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     timeRef.current += dt;
+    const drawn = drawnRef.current;
+    if (!animated && drawn.size === sizeRef.current && drawn.frame === frameRef.current && drawn.frame) return;
+    drawn.size = sizeRef.current;
+    drawn.frame = frameRef.current;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     drawRef.current({

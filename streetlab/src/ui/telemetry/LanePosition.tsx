@@ -83,7 +83,7 @@ export function LanePosition() {
       if (m > 0) {
         text(ctx, `${m}`, cx + half + 4, y, {
           size: 8,
-          color: color.textFaint,
+          color: color.textMuted,
           baseline: 'middle',
         });
       }
@@ -158,7 +158,7 @@ export function LanePosition() {
       height - 6,
       {
         size: 9,
-        color: color.textFaint,
+        color: color.textMuted,
         align: 'right',
         baseline: 'bottom',
       },
@@ -167,7 +167,7 @@ export function LanePosition() {
 
   return (
     <TelemetryCard title="Lane position">
-      <canvas ref={ref} />
+      <canvas ref={ref} role="img" aria-label="Lane position: the car's offset within its lane" />
     </TelemetryCard>
   );
 }

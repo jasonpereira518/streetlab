@@ -451,9 +451,12 @@ describe('on real terrain, everything sits on the ground', () => {
     const scene = hilly();
     const field = TerrainField.from(scene.terrain);
     const world = buildWorld(scene);
-    const pos = (world.root.getObjectByName('buildings') as THREE.Mesh).geometry.getAttribute('position');
+    // Buildings are merged per cell: the lowest wall across every chunk.
     let lowest = Infinity;
-    for (let i = 0; i < pos.count; i++) lowest = Math.min(lowest, pos.getY(i));
+    for (const chunk of world.root.getObjectByName('buildings')!.children as THREE.Mesh[]) {
+      const pos = chunk.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) lowest = Math.min(lowest, pos.getY(i));
+    }
     const groundUnder = scene.buildings.flatMap((b) => b.footprint.map(([x, y]) => field.heightAt(x, y)));
     // The merged mesh's lowest wall starts below the lowest ground under ANY
     // building; and per building, below each of its own corners (checked by

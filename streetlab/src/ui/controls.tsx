@@ -13,7 +13,6 @@ export function IconButton({
   onClick,
   active,
   disabled,
-  tone = 'neutral',
   children,
 }: {
   label: string;
@@ -22,13 +21,12 @@ export function IconButton({
   onClick?: () => void;
   active?: boolean;
   disabled?: boolean;
-  tone?: 'neutral' | 'accent';
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
-      className={`icon-btn icon-btn--${tone}${active ? ' is-active' : ''}`}
+      className={`icon-btn${active ? ' is-active' : ''}`}
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
@@ -224,7 +222,7 @@ export function TelemetryCard({
 }: {
   title: string;
   badge?: ReactNode;
-  badgeTone?: 'neutral' | 'ok' | 'warn' | 'accent';
+  badgeTone?: 'neutral' | 'warn' | 'accent';
   children: ReactNode;
 }) {
   return (

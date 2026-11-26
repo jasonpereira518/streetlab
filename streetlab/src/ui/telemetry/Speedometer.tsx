@@ -82,13 +82,13 @@ export function Speedometer() {
     // Rim labels, tucked just inside the open bottom of the arc.
     text(ctx, '0', cx - r * 0.72, cy + r * 0.86, {
       size: 8.5,
-      color: color.textFaint,
+      color: color.textMuted,
       align: 'center',
       baseline: 'middle',
     });
     text(ctx, String(ceiling), cx + r * 0.72, cy + r * 0.86, {
       size: 8.5,
-      color: color.textFaint,
+      color: color.textMuted,
       align: 'center',
       baseline: 'middle',
     });
@@ -126,7 +126,7 @@ export function Speedometer() {
 
   return (
     <TelemetryCard title="Speed">
-      <canvas ref={ref} />
+      <canvas ref={ref} role="img" aria-label="Speedometer: speed against the limit" />
     </TelemetryCard>
   );
 }

@@ -10,21 +10,28 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three/webgpu';
 import {
   color as tslColor,
+  emissive,
   float,
   mix,
+  mrt,
+  output,
+  pass,
   positionLocal,
   positionWorld,
+  saturation,
   smoothstep,
   uniform,
   uv,
+  vec4,
 } from 'three/tsl';
-import type { CameraView, LayerKey, StateUpdate } from '../schema';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import type { CameraView, LayerKey, SceneDescription, StateUpdate } from '../schema';
 import { perfMetrics } from '../perf/perfMetrics';
 import { frameBus, hasPipeline, headlightsOn, useSimStore } from '../store/simStore';
 import type { SimStoreState } from '../store/simStore';
 import { color as tokens, lighting } from '../ui/theme';
 import type { LightingPreset } from '../ui/theme';
-import { buildWorld } from './world';
+import { buildWorldSteps } from './world';
 import type { HeightFn } from './terrain';
 import type { World } from './world';
 import { EgoVehicle, type TurnSignal } from './ego';
@@ -38,15 +45,22 @@ import { HazardOverlay } from './hazardOverlay';
 import { RenderTimeline } from './renderTimeline';
 import type { RenderSample } from './renderTimeline';
 import { createShadowBoxes } from './shadowBoxes';
-import { CH, applyMainLayers, assignChannel } from './layers';
+import { CH, DETECTOR_LAYER_MASK, applyMainLayers, assignChannel } from './layers';
 import { createDetectorCamera, DETECTOR_FRAME } from './detectorCamera';
 import type { Backend } from './detectorCamera';
 
 const SKY_RADIUS = 900;
 const GROUND_SIZE = 3000;
 const SHADOW_EXTENT = 80;
+const SHADOW_MAP = 2048;
+/** One shadow-map texel in metres; the shadow target snaps to it. */
+const SHADOW_TEXEL = (2 * SHADOW_EXTENT) / SHADOW_MAP;
 /** Outline tint for the driving source's detections; shadow boxes stay purple. */
 const PERCEIVED_OUTLINE = '#2DD4BF';
+/** Main-thread time a scene build may take per display frame. */
+const BUILD_SLICE_MS = 6;
+/** The cockpit cut: the view dips to black and back over this long. */
+const COCKPIT_DIP_MS = 140;
 
 export type { Backend };
 
@@ -103,6 +117,91 @@ async function createRenderer(
 
   const { renderer, canvas } = await attempt(true);
   return { renderer, canvas, backend: 'webgl2' };
+}
+
+/**
+ * A CPU rasteriser (SwiftShader, llvmpipe: what CI and a GPU-less VM get).
+ * Those keep the direct render: a post chain there costs several full-screen
+ * passes on the CPU and would move CI's fps and draw-count checks.
+ */
+function isSoftwareRenderer(renderer: THREE.WebGPURenderer): boolean {
+  const backend = renderer.backend as {
+    gl?: WebGL2RenderingContext;
+    device?: { adapterInfo?: { vendor?: string; architecture?: string; description?: string; device?: string } };
+  };
+  let name = '';
+  if (backend.gl) {
+    const ext = backend.gl.getExtension('WEBGL_debug_renderer_info');
+    name = String(backend.gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : backend.gl.RENDERER) ?? '');
+  } else {
+    const info = backend.device?.adapterInfo;
+    name = [info?.vendor, info?.architecture, info?.description, info?.device].join(' ');
+  }
+  return /swiftshader|llvmpipe|software|basic render/i.test(name);
+}
+
+/** Display grade, applied in linear light before tone mapping. */
+const GRADE = {
+  /** Around 18% grey, so contrast neither brightens nor darkens the midtones. */
+  pivot: 0.18,
+  contrast: 1.12,
+  saturation: 1.1,
+  /** Bloom reads the emissive buffer only (lamps), never bright sky or paint. */
+  bloomStrength: 0.7,
+  bloomRadius: 0.35,
+} as const;
+
+interface DisplayChain {
+  render(): void;
+  /** Per-preset gain (`lighting[*].exposure`). */
+  exposure: { value: number };
+  dispose(): void;
+}
+
+/**
+ * What the user's view gets on top of the plain render: a contrast and
+ * saturation grade, and a restrained bloom fed from emissive surfaces only.
+ * The detector camera and the cockpit's centre screen call
+ * `renderer.render` themselves, so neither is graded: the detector must see
+ * the scene the lights make, not a look chosen for people.
+ */
+function createDisplayChain(
+  renderer: THREE.WebGPURenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+): DisplayChain {
+  const scenePass = pass(scene, camera);
+  scenePass.setMRT(mrt({ output, emissive }));
+  const lit = scenePass.getTextureNode('output');
+  const glow = scenePass.getTextureNode('emissive');
+  const exposure = uniform(1);
+  const graded = saturation(
+    lit.rgb.mul(exposure).div(GRADE.pivot).max(0).pow(GRADE.contrast).mul(GRADE.pivot),
+    GRADE.saturation,
+  );
+  const halo = bloom(glow, GRADE.bloomStrength, GRADE.bloomRadius, 0);
+  const pipeline = new THREE.RenderPipeline(renderer, vec4(graded.add(halo.rgb), lit.a));
+  const toneMapping = renderer.toneMapping;
+  const outputColorSpace = renderer.outputColorSpace;
+  return {
+    render() {
+      try {
+        pipeline.render();
+      } finally {
+        // RenderPipeline turns tone mapping off for its final quad and puts it
+        // back only if nothing throws. Left off, the detector's next frame
+        // comes out dark: docs/measurements/2026-08-22-renderer-lever.md.
+        renderer.toneMapping = toneMapping;
+        renderer.outputColorSpace = outputColorSpace;
+      }
+    },
+    exposure,
+    dispose() {
+      halo.dispose();
+      scenePass.dispose();
+      pipeline.dispose();
+    },
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -251,6 +350,7 @@ function createRadarCone(): { mesh: THREE.Mesh; dispose(): void } {
 export function Renderer() {
   const hostRef = useRef<HTMLDivElement>(null);
   const [stats, setStats] = useState<RenderStats | null>(null);
+  const [building, setBuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -280,7 +380,7 @@ export function Renderer() {
         `[streetlab] renderer backend: ${created.backend}` +
           (created.backend === 'webgl2' ? ' (WebGPU unavailable — fell back)' : ''),
       );
-      cleanup = mount(host, created, setStats);
+      cleanup = mount(host, created, setStats, setBuilding);
     })();
 
     return () => {
@@ -295,6 +395,11 @@ export function Renderer() {
         <div className="viewport-error" role="alert">
           <strong>3D renderer unavailable</strong>
           <span>{error}</span>
+        </div>
+      )}
+      {building && (
+        <div className="viewport-veil" role="status">
+          Building scene…
         </div>
       )}
       {stats && (
@@ -318,10 +423,12 @@ function mount(
   host: HTMLElement,
   created: { renderer: THREE.WebGPURenderer; canvas: HTMLCanvasElement; backend: Backend },
   setStats: (s: RenderStats) => void,
+  setBuilding: (b: boolean) => void,
 ): () => void {
   const { renderer, canvas, backend } = created;
 
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const pixelRatio = () => Math.min(2, window.devicePixelRatio || 1);
+  renderer.setPixelRatio(pixelRatio());
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
@@ -346,7 +453,7 @@ function mount(
     preset0.intensity,
   );
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 320;
   sun.shadow.camera.left = -SHADOW_EXTENT;
@@ -355,11 +462,25 @@ function mount(
   sun.shadow.camera.bottom = -SHADOW_EXTENT;
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.06;
+  // Explicit, so what casts a shadow never depends on which camera rendered
+  // first this frame: with only the default layer set, three copies the
+  // rendering camera's mask (ShadowNode.js), and the cockpit's centre screen,
+  // the detector and a toggled-off category each dropped different shadows.
+  // The ego casts (a real camera on the car sees its shadow); the cabin
+  // never does, it sits inside the body.
+  sun.shadow.camera.layers.mask = DETECTOR_LAYER_MASK | (1 << CH.EGO);
   const sunTarget = new THREE.Object3D();
   sun.target = sunTarget;
   scene.add(hemi, sun, sunTarget);
+  // The shadow camera's axes (it looks down -sunDir with +Y up); the target
+  // is snapped to whole texels along them so shadow edges stop crawling as
+  // the car moves.
+  const sunRight = new THREE.Vector3();
+  const sunUp = new THREE.Vector3();
+  const Y_UP = new THREE.Vector3(0, 1, 0);
 
   const cam = new ChaseCamera(host.clientWidth / Math.max(1, host.clientHeight));
+  const chain = isSoftwareRenderer(renderer) ? null : createDisplayChain(renderer, scene, cam.camera);
   // Deliberately a separate camera from `cam`: switching the user's view
   // between chase/overhead/cockpit/free must never change what perception
   // sees, nor the rate frames are emitted at.
@@ -398,8 +519,9 @@ function mount(
   let world: World | null = null;
   let builtEpoch = -1;
   let sunDir = new THREE.Vector3(0.6, 0.8, 0.4);
-  // The merged building mesh (see world.ts), reused as the chase camera's
-  // occlusion geometry so it never has to build its own spatial structure.
+  // The building chunks (one merged mesh per cell, see world.ts), reused as
+  // the chase camera's occlusion geometry: a ray skips every chunk whose
+  // bounding sphere it misses, so no spatial structure of its own is needed.
   // Captured once per scene build rather than looked up every frame.
   // Trees ride along: a canopy between the camera and the car hides it too.
   let blockers: THREE.Object3D[] = [];
@@ -421,11 +543,14 @@ function mount(
     ego.setReflections(preset.ambient / lighting.midday.ambient);
     sun.color.set(preset.sun);
     sun.intensity = preset.intensity;
+    if (chain) chain.exposure.value = preset.exposure;
     sunDir = new THREE.Vector3(
       Math.cos(preset.azim) * Math.cos(preset.elev),
       Math.sin(preset.elev),
       Math.sin(preset.azim) * Math.cos(preset.elev),
     ).normalize();
+    sunRight.crossVectors(Y_UP, sunDir).normalize();
+    sunUp.crossVectors(sunDir, sunRight);
   };
 
   const applyLayers = (layers: Record<LayerKey, boolean>) => {
@@ -451,16 +576,67 @@ function mount(
 
   let ground_: HeightFn | null = null;
 
+  /**
+   * A scene switch is built a slice per display frame (`stepBuild`) and its
+   * shaders compiled off the frame loop, while the previous world stays on
+   * screen under a veil; then swapped in whole. One long synchronous build
+   * froze the view for 0.7-2 s (docs/measurements/2026-11-23-render-baseline.md).
+   */
+  let pending: {
+    epoch: number;
+    scene: SceneDescription;
+    steps: Generator<void, World, void>;
+    /** Set once the build is done and its shaders are compiling. */
+    built: World | null;
+  } | null = null;
+
   const rebuildWorld = (state: SimStoreState) => {
-    if (!state.scene || state.sceneEpoch === builtEpoch) return;
+    if (!state.scene || state.sceneEpoch === builtEpoch || state.sceneEpoch === pending?.epoch) return;
+    cancelBuild();
+    pending = { epoch: state.sceneEpoch, scene: state.scene, steps: buildWorldSteps(state.scene), built: null };
+    setBuilding(true);
+  };
+
+  /** A newer scene supersedes the one being built: drop everything it made. */
+  const cancelBuild = () => {
+    if (!pending) return;
+    if (pending.built) pending.built.dispose();
+    else pending.steps.return(undefined as never);
+    pending = null;
+  };
+
+  const stepBuild = () => {
+    const job = pending;
+    if (!job || job.built) return;
+    const until = performance.now() + BUILD_SLICE_MS;
+    for (;;) {
+      const r = job.steps.next();
+      if (r.done) {
+        job.built = r.value;
+        // Compile against the live scene (its lights decide the shader
+        // variants), then swap. A failed compile still swaps: the first
+        // render compiles synchronously, as before.
+        const swapIn = () => {
+          if (pending === job) swapWorld(job);
+        };
+        renderer.compileAsync(job.built.root, cam.camera, scene).then(swapIn, swapIn);
+        return;
+      }
+      if (performance.now() >= until) return;
+    }
+  };
+
+  const swapWorld = (job: { epoch: number; scene: SceneDescription; built: World | null }) => {
+    pending = null;
+    setBuilding(false);
     world?.dispose();
     if (world) scene.remove(world.root);
-    world = buildWorld(state.scene);
+    world = job.built!;
     scene.add(world.root);
     // Everything that moves over the ground asks the world where it is. On a
     // flat scene that is null and nothing changes; on a hilly one the flat
     // backdrop plane drops below the lowest ground, so it can never cover it.
-    ground_ = state.scene.terrain ? world.heightAt : null;
+    ground_ = job.scene.terrain ? world.heightAt : null;
     ground.mesh.position.y = Math.min(-0.01, world.groundMin - 1);
     cam.setGround(ground_);
     const built = world;
@@ -468,14 +644,14 @@ function mount(
       const g = built.groundFor(heading);
       return g ? g(x, y) : 0;
     });
-    builtEpoch = state.sceneEpoch;
+    builtEpoch = job.epoch;
     // A new world means the previous frames describe a different place;
     // nothing in them is worth interpolating from.
     timeline.reset();
     blockers = ['buildings', 'trees']
       .map((n) => world!.root.getObjectByName(n))
       .filter((o): o is THREE.Object3D => !!o);
-    applyLayers(state.layers);
+    applyLayers(useSimStore.getState().layers);
     cameraReset = true;
   };
 
@@ -497,6 +673,7 @@ function mount(
     if (state.layers !== prev.layers) applyLayers(state.layers);
     if (state.params !== prev.params) applyParams(state.params);
     if (state.cameraView !== prev.cameraView) {
+      if ((state.cameraView === 'cockpit') !== (prev.cameraView === 'cockpit')) dipToBlack();
       cameraView = state.cameraView;
       applyLayers(state.layers);
     }
@@ -509,17 +686,43 @@ function mount(
     applyLayers(s.layers);
   }
 
+  // Into or out of the cabin is a cut, not a move: the cabin is modelled for
+  // the eye point only, so flying the camera there would pass through its
+  // shell. A brief dip to black hides the jump.
+  const dipToBlack = () => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    canvas.animate?.([{ filter: 'brightness(0)' }, { filter: 'brightness(1)' }], {
+      duration: COCKPIT_DIP_MS,
+      easing: 'ease-out',
+    });
+  };
+
   /* ---- resize ---- */
 
   const resize = () => {
     const w = Math.max(1, host.clientWidth);
     const h = Math.max(1, host.clientHeight);
+    // Re-read: the window can move to a display with another scale factor.
+    if (renderer.getPixelRatio() !== pixelRatio()) renderer.setPixelRatio(pixelRatio());
     renderer.setSize(w, h, false);
     cam.setAspect(w / h);
   };
   resize();
   const ro = new ResizeObserver(resize);
   ro.observe(host);
+  // A scale change alone (dragged to another monitor) resizes nothing, so
+  // the observer never fires; this query does, once per change.
+  let dprQuery: MediaQueryList | null = null;
+  const onDprChange = () => {
+    resize();
+    watchDpr();
+  };
+  const watchDpr = () => {
+    dprQuery?.removeEventListener('change', onDprChange);
+    dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    dprQuery.addEventListener('change', onDprChange);
+  };
+  watchDpr();
 
   /* ---- free-view pointer input ---- */
 
@@ -571,18 +774,25 @@ function mount(
   let sinceCaptureMs = 0;
   let captureSeq = 0;
 
+  // `frame` is the newest arrival; `sample.next` is the frame the playback
+  // clock is heading for. Everything drawn in the world reads the sample, so
+  // traffic, its outlines and its hazard boxes sit on the ego's clock.
   const applyFrame = (frame: StateUpdate, sample: RenderSample, dt: number) => {
-    ego.setSize(frame.ego.size);
+    const { prev, next, u } = sample;
+    ego.setSize(next.ego.size);
     const egoGround = world ? world.groundFor(sample.pose.heading) : ground_;
     ego.setPose(sample.pose, egoGround);
     ego.setAttitude(sample.steering_angle, sample.accel_mps2);
     // The attention stop keeps the hazards on until the driver takes over.
     egoLights.force(useSimStore.getState().attention.stage === 'stopping');
+    // The newest arrival, not `next`: this latch reads the event stream, and
+    // events ride whichever frame was sent -- including a same-`t` re-send
+    // the timeline drops as a duplicate.
     lampSignal = egoLights.update(frame);
     ego.update(
       sample.speed_mps,
       sample.steering_angle,
-      frame.ego.brake,
+      next.ego.brake,
       lampSignal,
       performance.now() / 1000,
       dt,
@@ -597,21 +807,25 @@ function mount(
         dt,
       );
     }
-    fleet.update(frame.world_agents, dt, world ? world.groundFor : null);
-    fleet.setEmergency(new Set(frame.detections.filter((d) => d.emergency).map((d) => d.id)), performance.now() / 1000);
+    fleet.update(next.world_agents, world ? world.groundFor : null, prev.world_agents, u);
+    fleet.setEmergency(new Set(next.detections.filter((d) => d.emergency).map((d) => d.id)), performance.now() / 1000);
     ribbon.update(sample.plan, ground_);
-    ribbon.setIntent(frame.plan.maneuver);
-    hazards.update(frame.detections, cam.camera, ground_);
-    shadowBoxes.update(frame.detections_shadow, ground_);
-    perceivedBoxes.update(frame.detections, ground_);
-    world?.updateSignals(frame.signals, frame.t);
+    ribbon.setIntent(next.plan.maneuver);
+    hazards.update(next.detections, cam.camera, ground_, prev.detections, u);
+    shadowBoxes.update(next.detections_shadow, ground_, prev.detections_shadow, u);
+    perceivedBoxes.update(next.detections, ground_, prev.detections, u);
+    world?.updateSignals(next.signals, next.t);
 
     // Keep the shadow frustum centred on the car so a 160 m box is enough.
-    sunTarget.position.set(
+    const tp = sunTarget.position.set(
       sample.pose.x,
       egoGround ? egoGround(sample.pose.x, sample.pose.y) : 0,
       -sample.pose.y,
     );
+    const a = tp.dot(sunRight);
+    const b = tp.dot(sunUp);
+    tp.addScaledVector(sunRight, Math.round(a / SHADOW_TEXEL) * SHADOW_TEXEL - a);
+    tp.addScaledVector(sunUp, Math.round(b / SHADOW_TEXEL) * SHADOW_TEXEL - b);
     sun.position.copy(sunTarget.position).addScaledVector(sunDir, 150);
   };
 
@@ -620,6 +834,7 @@ function mount(
     const dt = Math.min(0.1, (now - lastTime) / 1000);
     lastTime = now;
 
+    stepBuild();
     timeline.advance(dt);
     const frame = frameBus.latest;
     const sample = timeline.sample();
@@ -662,7 +877,8 @@ function mount(
       if (frame && cameraView === 'cockpit') {
         fsdScreen.update(renderer, scene, ego.group, frame, lampSignal, now / 1000, dt);
       }
-      renderer.render(scene, cam.camera);
+      if (chain) chain.render();
+      else renderer.render(scene, cam.camera);
     }
 
     // Gated on `perception.pipeline`, not just `frame` — and not on
@@ -673,7 +889,9 @@ function mount(
     // JPEG encode and ~0.5 MB/s over the socket, all of which `_ingest_frame`
     // (ws_server.py) discards the instant it arrives because there is no
     // pipeline to hand it to.
-    if (frame && hasPipeline(useSimStore.getState().perception)) {
+    // Not mid-switch: the old world is still on screen, and a detector frame
+    // of it posed in the new scene's coordinates would be garbage to score.
+    if (frame && !pending && hasPipeline(useSimStore.getState().perception)) {
       // Detector capture: driven off the ego pose directly, never off `cam`
       // (the user's view camera) or `cameraView`, so this is unaffected by
       // which view the user has selected. Triggered only after the main
@@ -743,11 +961,14 @@ function mount(
     unsubscribeFrames();
     unsubscribe();
     ro.disconnect();
+    dprQuery?.removeEventListener('change', onDprChange);
+    chain?.dispose();
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointercancel', onPointerUp);
     canvas.removeEventListener('wheel', onWheel);
+    cancelBuild();
     world?.dispose();
     ego.dispose();
     cabin.dispose();
