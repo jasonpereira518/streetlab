@@ -186,6 +186,8 @@ export function LeftScenarioSidebar() {
   const [destPick, setDestPick] = useState<AddressSuggestion | null>(null);
 
   const isBookmarked = (s: ScenarioSummary) => bookmarks[s.id] ?? s.bookmarked;
+  // Bookmarked first; the sort is stable, so catalog order holds within each.
+  const sorted = [...catalog].sort((a, b) => Number(isBookmarked(b)) - Number(isBookmarked(a)));
 
   return (
     <aside className="sidebar" aria-label="Scenarios">
@@ -358,7 +360,7 @@ export function LeftScenarioSidebar() {
           {catalog.length === 0 && (
             <p className="sidebar-empty">Waiting for the scenario catalog…</p>
           )}
-          {catalog.map((s) => (
+          {sorted.map((s) => (
             <article
               key={s.id}
               role="listitem"

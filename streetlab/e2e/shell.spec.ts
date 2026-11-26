@@ -160,6 +160,20 @@ test('all three collapsed leaves a full-bleed viewport and three live handles', 
   }
 });
 
+// `body { overflow: hidden }` hides a row that spills, so ask the shell itself.
+// Cruise mounts the set-speed cluster, the widest the toolbar gets.
+for (const width of [768, 1024, 1180, 1280, 1440, 1920]) {
+  test(`no horizontal overflow at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const spill = () =>
+      page.evaluate(() => document.querySelector('.app')!.scrollWidth - innerWidth);
+    expect(await spill(), 'FSD').toBe(0);
+    await page.keyboard.press('c');
+    await expect(page.getByTestId('set-speed')).toBeVisible();
+    expect(await spill(), 'Cruise').toBe(0);
+  });
+}
+
 test('the inspector tabs fit their strip at both panel widths', async ({ page }) => {
   const overflows = async () =>
     page.evaluate(() => {

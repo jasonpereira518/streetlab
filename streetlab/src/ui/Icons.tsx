@@ -224,3 +224,18 @@ export const HelpIcon = (p: IconProps) => (
     <path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 17h.01" />
   </Svg>
 );
+
+/** Four outward corners: Focus, which hands the whole window to the view. */
+export const FocusIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+  </Svg>
+);
+
+/** A controller: the on-screen driving controls. */
+export const GamepadIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7 7h10a5 5 0 0 1 4.9 6l-.6 3a2.5 2.5 0 0 1-4.3 1.2L15 15H9l-2 2.2A2.5 2.5 0 0 1 2.7 16l-.6-3A5 5 0 0 1 7 7z" />
+    <path d="M8 10v3M6.5 11.5h3M15.5 11h.01M17.5 12.5h.01" />
+  </Svg>
+);
