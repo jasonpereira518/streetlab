@@ -58,6 +58,7 @@ test('a server on another protocol is reported as a version mismatch', async ({ 
   await page.goto('/?backend=ws://old.test/');
   await expect(overlay(page)).toHaveAttribute('data-kind', 'protocol_mismatch');
   await expect(overlay(page)).toContainText('999');
+  await expect(overlay(page).getByRole('button', { name: 'Reload' })).toBeVisible();
 });
 
 test('"Use offline demo" leaves the error state and runs the mock', async ({ page }) => {

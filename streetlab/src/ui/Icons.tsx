@@ -26,34 +26,6 @@ function Svg({ size = 18, children, ...rest }: IconProps) {
   );
 }
 
-export const FileIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-    <path d="M14 3v5h5" />
-  </Svg>
-);
-
-export const SaveIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-    <path d="M17 21v-8H7v8M7 3v5h8" />
-  </Svg>
-);
-
-export const UndoIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M3 8h11a5 5 0 0 1 0 10H8" />
-    <path d="m7 4-4 4 4 4" />
-  </Svg>
-);
-
-export const RedoIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M21 8H10a5 5 0 0 0 0 10h6" />
-    <path d="m17 4 4 4-4 4" />
-  </Svg>
-);
-
 export const PlayIcon = (p: IconProps) => (
   <Svg {...p} fill="currentColor" stroke="none">
     <path d="M8 5.5v13a1 1 0 0 0 1.53.85l10-6.5a1 1 0 0 0 0-1.7l-10-6.5A1 1 0 0 0 8 5.5z" />
@@ -94,22 +66,10 @@ export const BookmarkIcon = ({ filled, ...p }: IconProps & { filled?: boolean })
   </Svg>
 );
 
-export const PlusIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M12 5v14M5 12h14" />
-  </Svg>
-);
-
 export const SearchIcon = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="11" cy="11" r="7" />
     <path d="m20 20-3.5-3.5" />
-  </Svg>
-);
-
-export const FolderIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
   </Svg>
 );
 
@@ -131,19 +91,6 @@ export const LayersIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="m12 3 9 5-9 5-9-5z" />
     <path d="m3 13 9 5 9-5M3 17.5l9 5 9-5" />
-  </Svg>
-);
-
-export const AlertIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M10.3 3.9 1.9 18a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
-    <path d="M12 9v4M12 17h.01" />
-  </Svg>
-);
-
-export const CheckIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="m20 6-11 11-5-5" />
   </Svg>
 );
 

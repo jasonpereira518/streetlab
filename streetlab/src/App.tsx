@@ -35,6 +35,16 @@ export default function App() {
   const [boot, setBoot] = useState<BootPhase>('starting');
   const [bootError, setBootError] = useState('');
   const cleanup = useRef<(() => void) | undefined>(undefined);
+  const appRef = useRef<HTMLDivElement>(null);
+  const queued = useSimStore((s) => s.queue !== null);
+  // A blocking card is up (starting, failed, waiting in line): everything
+  // behind it is inert, so Tab cannot walk into controls the user can't see.
+  const blocked = boot !== 'ready' || Boolean(failure) || queued;
+  useEffect(() => {
+    for (const el of Array.from(appRef.current?.children ?? [])) {
+      if (!el.classList.contains('startup-overlay')) (el as HTMLElement).inert = blocked;
+    }
+  }, [blocked, collapsed]);
 
   // One transport for the life of the app: resolved from the page URL, the
   // Tauri sidecar handshake, or the in-process mock — see
@@ -81,7 +91,7 @@ export default function App() {
     .join(' ');
 
   return (
-    <div className={shell}>
+    <div className={shell} ref={appRef}>
       <TopToolbar />
       <div className="stage">
         {!collapsed.scenarios && <LeftScenarioSidebar />}

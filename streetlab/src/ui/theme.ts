@@ -1,8 +1,9 @@
 /**
- * Design tokens. This module is the single source of truth for colour and
- * spacing: the DOM gets them as CSS custom properties (installed once at
- * startup), while the canvas widgets and the three.js scene read the same
- * literals directly. Nothing hard-codes a hex value twice.
+ * Design tokens: colour, type, spacing, stacking, motion. The DOM gets them as
+ * CSS custom properties (installed once at startup) and styles.css uses no
+ * colour literals; the canvas widgets and the three.js scene read the same
+ * values here. One exception: `body` keeps a `--c-bg` fallback, because it
+ * paints before this module runs.
  */
 
 export const color = {
@@ -17,6 +18,7 @@ export const color = {
   /* type */
   text: '#141D28',
   textMuted: '#5F6E80',
+  /** Decoration only (rules, icons, placeholders): 2.4:1 on white, never body text. */
   textFaint: '#9AA7B6',
 
   /* brand */
@@ -24,6 +26,10 @@ export const color = {
   accentDark: '#0A8DA0',
   accentSoft: '#E1F6F9',
   accentRing: 'rgba(15, 181, 201, 0.28)',
+  /* Ink shades: the hue as text or as a fill under white text. Each clears
+   * 4.5:1 on every surface and on its own soft tint (tests/themeContrast). */
+  accentInk: '#0E7490',
+  accentInkHover: '#0B5E75',
 
   /* semantic */
   ok: '#22C55E',
@@ -32,12 +38,23 @@ export const color = {
   warnSoft: '#FFF0E4',
   danger: '#E5484D',
   dangerSoft: '#FDECEC',
+  okInk: '#167A3F',
+  warnInk: '#A84A0B',
+  dangerInk: '#B23B3F',
+  /** Yield / give-way: between ok and warn. */
+  caution: '#E5A23D',
+  cautionInk: '#8A5A00',
+  /** The attention banner's blue, distinct from the brand cyan. */
+  attention: '#1F6FEB',
 
   /* domain */
   plan: '#2F80ED',
   planSoft: '#E8F1FE',
   ego: '#FFFFFF',
   laneMark: '#C6D0DC',
+  referenceLine: '#16191D',
+  /** The viewport before its first frame: the midday sky. */
+  sky: '#CFE3F5',
 } as const;
 
 export const radius = {
@@ -52,10 +69,31 @@ export const shadow = {
   card: '0 1px 2px rgba(20, 29, 40, 0.04), 0 4px 14px rgba(20, 29, 40, 0.06)',
   raised: '0 2px 6px rgba(20, 29, 40, 0.07), 0 14px 32px rgba(20, 29, 40, 0.10)',
   inset: 'inset 0 1px 2px rgba(20, 29, 40, 0.06)',
+  /** Menus, toasts, notices, dialogs: everything that floats. */
+  popover: '0 6px 18px rgba(20, 29, 40, 0.14)',
 } as const;
 
+/** Spacing steps in px. */
+export const space = { 1: '4px', 2: '8px', 3: '12px', 4: '16px', 5: '20px', 6: '24px', 8: '32px' } as const;
+
+/** Six type sizes; the stylesheet uses nothing else. */
+export const fontSize = { xs: '10px', sm: '11px', md: '12px', lg: '13px', xl: '17px', display: '32px' } as const;
+
+/** Stacking order, low to high. */
+export const zIndex = { raised: 5, hud: 12, overlay: 20, panel: 40, popover: 60, modal: 100 } as const;
+
+export const motion = {
+  fast: '130ms',
+  /** Panel collapse and drawer slide. */
+  panel: '180ms',
+  ease: 'ease',
+  easeOut: 'cubic-bezier(0.16, 1, 0.3, 1)',
+} as const;
+
+// No webfont: the system UI font on every machine. 'Inter' led this stack but
+// was never loaded, so the face differed by whether it happened to be installed.
 export const font = {
-  sans: `'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif`,
+  sans: `-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif`,
   mono: `'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace`,
 } as const;
 
@@ -89,7 +127,7 @@ export const signalColor = {
  */
 export const lighting = {
   morning: { sky: '#DCEAF6', horizon: '#F3EEE4', sun: '#FFE9C9', ground: '#D8D2C6', elev: 0.42, azim: 1.9, intensity: 1.35, ambient: 2.5, exposure: 0.9 },
-  midday: { sky: '#CFE3F5', horizon: '#EFF4F8', sun: '#FFFAF0', ground: '#D6D3CB', elev: 0.95, azim: 0.9, intensity: 1.55, ambient: 2.7, exposure: 0.82 },
+  midday: { sky: color.sky, horizon: '#EFF4F8', sun: '#FFFAF0', ground: '#D6D3CB', elev: 0.95, azim: 0.9, intensity: 1.55, ambient: 2.7, exposure: 0.82 },
   golden: { sky: '#E8D9E8', horizon: '#FFE2C2', sun: '#FFD39B', ground: '#DCCBB8', elev: 0.24, azim: 2.6, intensity: 1.5, ambient: 2.35, exposure: 0.92 },
   overcast: { sky: '#DEE4EA', horizon: '#E9EDF1', sun: '#F2F5F8', ground: '#D5D8DB', elev: 0.7, azim: 1.2, intensity: 0.55, ambient: 3.1, exposure: 0.9 },
   // Moonlit: dark enough that the ego's headlight beams carry the road ahead.
@@ -106,6 +144,13 @@ export function installThemeVars(root: HTMLElement = document.documentElement): 
   for (const [k, v] of Object.entries(color)) set(`--c-${kebab(k)}`, v);
   for (const [k, v] of Object.entries(radius)) set(`--r-${k}`, v);
   for (const [k, v] of Object.entries(shadow)) set(`--sh-${k}`, v);
+  for (const [k, v] of Object.entries(space)) set(`--sp-${k}`, v);
+  for (const [k, v] of Object.entries(fontSize)) set(`--fs-${k}`, v);
+  for (const [k, v] of Object.entries(zIndex)) set(`--z-${k}`, String(v));
+  set('--dur-fast', motion.fast);
+  set('--dur-panel', motion.panel);
+  set('--ease', motion.ease);
+  set('--ease-out', motion.easeOut);
   set('--font-sans', font.sans);
   set('--font-mono', font.mono);
 }

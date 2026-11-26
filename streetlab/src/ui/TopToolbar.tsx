@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CameraView, CruiseMode, Maneuver, PerceptionMode } from '../schema';
 import { useFrameValue } from '../store/hooks';
+import { arrowNav } from './arrowNav';
 import { hasPipeline, useSimStore } from '../store/simStore';
 import { formatClock, formatKm, formatTtc, MPH_TO_MPS, toMph } from '../units';
 import {
@@ -79,7 +80,9 @@ export function TopToolbar() {
   const status = useSimStore((s) => s.status);
   const sourceLabel = useSimStore((s) => s.sourceLabel);
   const cameraView = useSimStore((s) => s.cameraView);
-  const perception = useSimStore((s) => s.perception);
+  // The boolean, not the stats object: the toolbar only needs to know a
+  // pipeline exists, and the stats change every tick while one runs.
+  const mlAvailable = useSimStore((s) => hasPipeline(s.perception));
   const perceptionMode = useSimStore((s) => s.perceptionMode);
   const scenarioName = useSimStore(
     (s) => s.catalog.find((c) => c.id === s.activeScenarioId)?.name ?? s.scene?.name ?? '—',
@@ -259,7 +262,7 @@ export function TopToolbar() {
         <CameraMenu view={cameraView} onSelect={setCameraView} />
         <PerceptionMenu
           mode={perceptionMode}
-          mlAvailable={hasPipeline(perception)}
+          mlAvailable={mlAvailable}
           onSelect={setPerceptionMode}
         />
         <IconButton
@@ -329,13 +332,14 @@ function CameraMenu({
         <ChevronDownIcon size={14} />
       </button>
       {open && (
-        <div className="menu-list" role="menu">
+        <div className="menu-list" role="menu" onKeyDown={(e) => arrowNav(e, 'vertical')}>
           {(Object.keys(CAMERA_LABELS) as CameraView[]).map((v) => (
             <button
               key={v}
               type="button"
               role="menuitemradio"
               aria-checked={v === view}
+              autoFocus={v === view}
               className={`menu-item${v === view ? ' is-active' : ''}`}
               onClick={() => {
                 onSelect(v);
@@ -407,13 +411,14 @@ function PerceptionMenu({
         <ChevronDownIcon size={14} />
       </button>
       {open && (
-        <div className="menu-list" role="menu">
+        <div className="menu-list" role="menu" onKeyDown={(e) => arrowNav(e, 'vertical')}>
           {(Object.keys(PERCEPTION_LABELS) as PerceptionMode[]).map((m) => (
             <button
               key={m}
               type="button"
               role="menuitemradio"
               aria-checked={m === mode}
+              autoFocus={m === mode}
               className={`menu-item${m === mode ? ' is-active' : ''}`}
               disabled={m === 'ml' && !mlAvailable}
               title={

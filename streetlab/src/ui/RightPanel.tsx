@@ -4,8 +4,10 @@
  * into a `set_param` or `toggle_layer` command — the panel never reaches into
  * the renderer or the simulator directly.
  */
+import { useRef } from 'react';
 import type { HazardSummary, LayerKey, ParamValue } from '../schema';
 import { LAYER_KEYS, roadHalfWidth } from '../schema';
+import { arrowNav } from './arrowNav';
 import { useTelemetryCanvas } from '../store/hooks';
 import { PARAM_DEFS, useSimStore } from '../store/simStore';
 import type { ParamDef, RightTab } from '../store/simStore';
@@ -116,7 +118,7 @@ export function RightPanel() {
 
   return (
     <aside className="panel" aria-label="Inspector">
-      <div className="panel-tabs" role="tablist">
+      <div className="panel-tabs" role="tablist" onKeyDown={(e) => arrowNav(e, 'horizontal', true)}>
         {TABS.map(({ id, label, name = label, icon: Icon }) => (
           <button
             key={id}
@@ -303,6 +305,9 @@ function LayersTab() {
 
 function MapTab() {
   const scene = useSimStore((s) => s.scene);
+  // Roads and footprints only change with the scene (Nob Hill: ~2,200
+  // buildings), so they are drawn once into this and blitted per frame.
+  const baseRef = useRef<{ scene: object; size: string; canvas: HTMLCanvasElement } | null>(null);
 
   const ref = useTelemetryCanvas(({ ctx, width, height, frame }) => {
     if (!scene) return;
@@ -316,34 +321,53 @@ function MapTab() {
     const px = (x: number) => ox + (x - bounds.min_x) * scale;
     const py = (y: number) => oy + (bounds.max_y - y) * scale;
 
-    ctx.fillStyle = color.surfaceSunken;
-    ctx.fillRect(0, 0, width, height);
+    const drawBase = (c: CanvasRenderingContext2D) => {
+      c.fillStyle = color.surfaceSunken;
+      c.fillRect(0, 0, width, height);
 
-    // Building footprints.
-    ctx.fillStyle = alpha(color.borderStrong, 0.75);
-    for (const b of scene.buildings) {
-      ctx.beginPath();
-      b.footprint.forEach(([x, y], i) =>
-        i ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y)),
-      );
-      ctx.closePath();
-      ctx.fill();
-    }
+      // Building footprints.
+      c.fillStyle = alpha(color.borderStrong, 0.75);
+      for (const b of scene.buildings) {
+        c.beginPath();
+        b.footprint.forEach(([x, y], i) =>
+          i ? c.lineTo(px(x), py(y)) : c.moveTo(px(x), py(y)),
+        );
+        c.closePath();
+        c.fill();
+      }
 
-    // Carriageways.
-    ctx.strokeStyle = color.surface;
-    ctx.lineCap = 'butt';
-    for (const r of scene.roads) {
-      ctx.lineWidth = Math.max(
-        2,
-        2 * roadHalfWidth(r) * scale,
-      );
-      ctx.beginPath();
-      r.centerline.forEach(([x, y], i) =>
-        i ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y)),
-      );
-      ctx.stroke();
+      // Carriageways.
+      c.strokeStyle = color.surface;
+      c.lineCap = 'butt';
+      for (const r of scene.roads) {
+        c.lineWidth = Math.max(2, 2 * roadHalfWidth(r) * scale);
+        c.beginPath();
+        r.centerline.forEach(([x, y], i) =>
+          i ? c.lineTo(px(x), py(y)) : c.moveTo(px(x), py(y)),
+        );
+        c.stroke();
+      }
+    };
+
+    // The scale useTelemetryCanvas sized the backing store with.
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const size = `${width}x${height}@${dpr}`;
+    let base = baseRef.current;
+    if (!base || base.scene !== scene || base.size !== size) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      const bctx = canvas.getContext('2d');
+      if (bctx) {
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawBase(bctx);
+        base = baseRef.current = { scene, size, canvas };
+      } else {
+        base = null; // no 2D context (jsdom): draw it straight in
+      }
     }
+    if (base) ctx.drawImage(base.canvas, 0, 0, width, height);
+    else drawBase(ctx);
 
     if (!frame) return;
 

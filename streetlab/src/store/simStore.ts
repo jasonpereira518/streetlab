@@ -47,6 +47,14 @@ import { httpUrlForWsLabel, perfMetrics } from '../perf/perfMetrics';
  * (Renderer) and the ML perception option (TopToolbar). */
 export const hasPipeline = (p: PerceptionStats | null): boolean => p?.pipeline === true;
 
+/** Field-by-field: every PerceptionStats field is a primitive. */
+function samePerception(a: PerceptionStats | null, b: PerceptionStats | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  for (const k of Object.keys(b) as Array<keyof PerceptionStats>) if (a[k] !== b[k]) return false;
+  return Object.keys(a).length === Object.keys(b).length;
+}
+
 /* ------------------------------------------------------------------ */
 /* Frame bus                                                           */
 /* ------------------------------------------------------------------ */
@@ -75,6 +83,17 @@ class FrameBus {
   reset(): void {
     this.latest = null;
     this.received = 0;
+    for (const l of this.resetListeners) l();
+  }
+
+  private resetListeners = new Set<() => void>();
+
+  /** Called on every reset: readouts that cache a frame value clear it. */
+  onReset(listener: () => void): () => void {
+    this.resetListeners.add(listener);
+    return () => {
+      this.resetListeners.delete(listener);
+    };
   }
 }
 
@@ -1077,7 +1096,10 @@ function applyServerMessage(
       // never empty and `set()` below fires 60 times a second even when
       // perception is null and nothing else changed. Both sides null is the
       // one case guaranteed not to be a change.
-      if (s.perception !== null || msg.perception !== null) {
+      // And a new object only when a value moved: noisy truth re-sends
+      // identical stats every tick, and each fresh reference re-rendered
+      // every subscriber (the Params tab) for nothing.
+      if (!samePerception(s.perception, msg.perception)) {
         patch.perception = msg.perception;
       }
       // Null perception happens in exactly one backend state: ground truth

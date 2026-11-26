@@ -88,9 +88,13 @@ function AddressField({
   }, []);
 
   const reply = requestId ? suggestionsById[requestId] : undefined;
-  const suggestions: AddressSuggestion[] =
-    reply && reply.query === value.trim() ? reply.items : [];
+  const answered = Boolean(reply && reply.query === value.trim());
+  const suggestions: AddressSuggestion[] = answered ? reply!.items : [];
   const showDropdown = open && suggestions.length > 0;
+  // While a query long enough to search is in flight (or debouncing), and
+  // when it came back empty, the list says so rather than staying blank.
+  const searchable = !disabled && value.trim().length >= MIN_SUGGEST_LENGTH;
+  const status = !open || !searchable || showDropdown ? null : answered ? 'No matches' : 'Searching…';
 
   const select = (suggestion: AddressSuggestion) => {
     onSelect(suggestion);
@@ -133,7 +137,7 @@ function AddressField({
         placeholder={placeholder}
         aria-label={ariaLabel}
         aria-autocomplete="list"
-        aria-expanded={showDropdown}
+        aria-expanded={showDropdown || status !== null}
         disabled={disabled}
       />
       {showDropdown && (
@@ -156,6 +160,13 @@ function AddressField({
               {s.label}
             </li>
           ))}
+        </ul>
+      )}
+      {status && (
+        <ul className="address-suggestions" role="listbox" aria-busy={status !== 'No matches'}>
+          <li className="address-suggestion is-status" role="presentation">
+            {status}
+          </li>
         </ul>
       )}
     </div>
