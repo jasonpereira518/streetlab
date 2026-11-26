@@ -10,14 +10,21 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three/webgpu';
 import {
   color as tslColor,
+  emissive,
   float,
   mix,
+  mrt,
+  output,
+  pass,
   positionLocal,
   positionWorld,
+  saturation,
   smoothstep,
   uniform,
   uv,
+  vec4,
 } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { CameraView, LayerKey, StateUpdate } from '../schema';
 import { perfMetrics } from '../perf/perfMetrics';
 import { frameBus, hasPipeline, headlightsOn, useSimStore } from '../store/simStore';
@@ -38,13 +45,16 @@ import { HazardOverlay } from './hazardOverlay';
 import { RenderTimeline } from './renderTimeline';
 import type { RenderSample } from './renderTimeline';
 import { createShadowBoxes } from './shadowBoxes';
-import { CH, applyMainLayers, assignChannel } from './layers';
+import { CH, DETECTOR_LAYER_MASK, applyMainLayers, assignChannel } from './layers';
 import { createDetectorCamera, DETECTOR_FRAME } from './detectorCamera';
 import type { Backend } from './detectorCamera';
 
 const SKY_RADIUS = 900;
 const GROUND_SIZE = 3000;
 const SHADOW_EXTENT = 80;
+const SHADOW_MAP = 2048;
+/** One shadow-map texel in metres; the shadow target snaps to it. */
+const SHADOW_TEXEL = (2 * SHADOW_EXTENT) / SHADOW_MAP;
 /** Outline tint for the driving source's detections; shadow boxes stay purple. */
 const PERCEIVED_OUTLINE = '#2DD4BF';
 
@@ -103,6 +113,91 @@ async function createRenderer(
 
   const { renderer, canvas } = await attempt(true);
   return { renderer, canvas, backend: 'webgl2' };
+}
+
+/**
+ * A CPU rasteriser (SwiftShader, llvmpipe: what CI and a GPU-less VM get).
+ * Those keep the direct render: a post chain there costs several full-screen
+ * passes on the CPU and would move CI's fps and draw-count checks.
+ */
+function isSoftwareRenderer(renderer: THREE.WebGPURenderer): boolean {
+  const backend = renderer.backend as {
+    gl?: WebGL2RenderingContext;
+    device?: { adapterInfo?: { vendor?: string; architecture?: string; description?: string; device?: string } };
+  };
+  let name = '';
+  if (backend.gl) {
+    const ext = backend.gl.getExtension('WEBGL_debug_renderer_info');
+    name = String(backend.gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : backend.gl.RENDERER) ?? '');
+  } else {
+    const info = backend.device?.adapterInfo;
+    name = [info?.vendor, info?.architecture, info?.description, info?.device].join(' ');
+  }
+  return /swiftshader|llvmpipe|software|basic render/i.test(name);
+}
+
+/** Display grade, applied in linear light before tone mapping. */
+const GRADE = {
+  /** Around 18% grey, so contrast neither brightens nor darkens the midtones. */
+  pivot: 0.18,
+  contrast: 1.12,
+  saturation: 1.1,
+  /** Bloom reads the emissive buffer only (lamps), never bright sky or paint. */
+  bloomStrength: 0.7,
+  bloomRadius: 0.35,
+} as const;
+
+interface DisplayChain {
+  render(): void;
+  /** Per-preset gain (`lighting[*].exposure`). */
+  exposure: { value: number };
+  dispose(): void;
+}
+
+/**
+ * What the user's view gets on top of the plain render: a contrast and
+ * saturation grade, and a restrained bloom fed from emissive surfaces only.
+ * The detector camera and the cockpit's centre screen call
+ * `renderer.render` themselves, so neither is graded: the detector must see
+ * the scene the lights make, not a look chosen for people.
+ */
+function createDisplayChain(
+  renderer: THREE.WebGPURenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+): DisplayChain {
+  const scenePass = pass(scene, camera);
+  scenePass.setMRT(mrt({ output, emissive }));
+  const lit = scenePass.getTextureNode('output');
+  const glow = scenePass.getTextureNode('emissive');
+  const exposure = uniform(1);
+  const graded = saturation(
+    lit.rgb.mul(exposure).div(GRADE.pivot).max(0).pow(GRADE.contrast).mul(GRADE.pivot),
+    GRADE.saturation,
+  );
+  const halo = bloom(glow, GRADE.bloomStrength, GRADE.bloomRadius, 0);
+  const pipeline = new THREE.RenderPipeline(renderer, vec4(graded.add(halo.rgb), lit.a));
+  const toneMapping = renderer.toneMapping;
+  const outputColorSpace = renderer.outputColorSpace;
+  return {
+    render() {
+      try {
+        pipeline.render();
+      } finally {
+        // RenderPipeline turns tone mapping off for its final quad and puts it
+        // back only if nothing throws. Left off, the detector's next frame
+        // comes out dark: docs/measurements/2026-08-22-renderer-lever.md.
+        renderer.toneMapping = toneMapping;
+        renderer.outputColorSpace = outputColorSpace;
+      }
+    },
+    exposure,
+    dispose() {
+      halo.dispose();
+      scenePass.dispose();
+      pipeline.dispose();
+    },
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -321,7 +416,8 @@ function mount(
 ): () => void {
   const { renderer, canvas, backend } = created;
 
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const pixelRatio = () => Math.min(2, window.devicePixelRatio || 1);
+  renderer.setPixelRatio(pixelRatio());
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
@@ -346,7 +442,7 @@ function mount(
     preset0.intensity,
   );
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 320;
   sun.shadow.camera.left = -SHADOW_EXTENT;
@@ -355,11 +451,25 @@ function mount(
   sun.shadow.camera.bottom = -SHADOW_EXTENT;
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.06;
+  // Explicit, so what casts a shadow never depends on which camera rendered
+  // first this frame: with only the default layer set, three copies the
+  // rendering camera's mask (ShadowNode.js), and the cockpit's centre screen,
+  // the detector and a toggled-off category each dropped different shadows.
+  // The ego casts (a real camera on the car sees its shadow); the cabin
+  // never does, it sits inside the body.
+  sun.shadow.camera.layers.mask = DETECTOR_LAYER_MASK | (1 << CH.EGO);
   const sunTarget = new THREE.Object3D();
   sun.target = sunTarget;
   scene.add(hemi, sun, sunTarget);
+  // The shadow camera's axes (it looks down -sunDir with +Y up); the target
+  // is snapped to whole texels along them so shadow edges stop crawling as
+  // the car moves.
+  const sunRight = new THREE.Vector3();
+  const sunUp = new THREE.Vector3();
+  const Y_UP = new THREE.Vector3(0, 1, 0);
 
   const cam = new ChaseCamera(host.clientWidth / Math.max(1, host.clientHeight));
+  const chain = isSoftwareRenderer(renderer) ? null : createDisplayChain(renderer, scene, cam.camera);
   // Deliberately a separate camera from `cam`: switching the user's view
   // between chase/overhead/cockpit/free must never change what perception
   // sees, nor the rate frames are emitted at.
@@ -421,11 +531,14 @@ function mount(
     ego.setReflections(preset.ambient / lighting.midday.ambient);
     sun.color.set(preset.sun);
     sun.intensity = preset.intensity;
+    if (chain) chain.exposure.value = preset.exposure;
     sunDir = new THREE.Vector3(
       Math.cos(preset.azim) * Math.cos(preset.elev),
       Math.sin(preset.elev),
       Math.sin(preset.azim) * Math.cos(preset.elev),
     ).normalize();
+    sunRight.crossVectors(Y_UP, sunDir).normalize();
+    sunUp.crossVectors(sunDir, sunRight);
   };
 
   const applyLayers = (layers: Record<LayerKey, boolean>) => {
@@ -514,12 +627,27 @@ function mount(
   const resize = () => {
     const w = Math.max(1, host.clientWidth);
     const h = Math.max(1, host.clientHeight);
+    // Re-read: the window can move to a display with another scale factor.
+    if (renderer.getPixelRatio() !== pixelRatio()) renderer.setPixelRatio(pixelRatio());
     renderer.setSize(w, h, false);
     cam.setAspect(w / h);
   };
   resize();
   const ro = new ResizeObserver(resize);
   ro.observe(host);
+  // A scale change alone (dragged to another monitor) resizes nothing, so
+  // the observer never fires; this query does, once per change.
+  let dprQuery: MediaQueryList | null = null;
+  const onDprChange = () => {
+    resize();
+    watchDpr();
+  };
+  const watchDpr = () => {
+    dprQuery?.removeEventListener('change', onDprChange);
+    dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    dprQuery.addEventListener('change', onDprChange);
+  };
+  watchDpr();
 
   /* ---- free-view pointer input ---- */
 
@@ -614,11 +742,15 @@ function mount(
     world?.updateSignals(next.signals, next.t);
 
     // Keep the shadow frustum centred on the car so a 160 m box is enough.
-    sunTarget.position.set(
+    const tp = sunTarget.position.set(
       sample.pose.x,
       egoGround ? egoGround(sample.pose.x, sample.pose.y) : 0,
       -sample.pose.y,
     );
+    const a = tp.dot(sunRight);
+    const b = tp.dot(sunUp);
+    tp.addScaledVector(sunRight, Math.round(a / SHADOW_TEXEL) * SHADOW_TEXEL - a);
+    tp.addScaledVector(sunUp, Math.round(b / SHADOW_TEXEL) * SHADOW_TEXEL - b);
     sun.position.copy(sunTarget.position).addScaledVector(sunDir, 150);
   };
 
@@ -669,7 +801,8 @@ function mount(
       if (frame && cameraView === 'cockpit') {
         fsdScreen.update(renderer, scene, ego.group, frame, lampSignal, now / 1000, dt);
       }
-      renderer.render(scene, cam.camera);
+      if (chain) chain.render();
+      else renderer.render(scene, cam.camera);
     }
 
     // Gated on `perception.pipeline`, not just `frame` — and not on
@@ -750,6 +883,8 @@ function mount(
     unsubscribeFrames();
     unsubscribe();
     ro.disconnect();
+    dprQuery?.removeEventListener('change', onDprChange);
+    chain?.dispose();
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerUp);

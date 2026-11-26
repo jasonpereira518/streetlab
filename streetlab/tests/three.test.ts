@@ -217,13 +217,9 @@ describe('buildWorld', () => {
 
   it('lights the signal head that matches the reported phase', () => {
     const group = world.root.getObjectByName('traffic-lights')!;
-    // Lamp meshes are the ones painted in the three signal colours; poles,
-    // arms, housings and the unlit lenses all use other materials.
-    const LAMP_HEXES = new Set(['e5484d', 'f5a524', '22c55e']);
-    const lamps = group.children.filter((c) => {
-      const mat = (c as THREE.InstancedMesh).material as THREE.MeshBasicNodeMaterial;
-      return Boolean(mat?.color) && LAMP_HEXES.has(mat.color.getHexString());
-    }) as THREE.InstancedMesh[];
+    // One lit-lens mesh per phase colour; poles, arms, housings and the
+    // unlit lenses are separate meshes.
+    const lamps = group.children.filter((c) => c.name.startsWith('signal-lamp-')) as THREE.InstancedMesh[];
     expect(lamps).toHaveLength(3);
     const first = scene.traffic_lights[0];
 

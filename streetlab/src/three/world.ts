@@ -9,7 +9,7 @@
  * before shadows.
  */
 import * as THREE from 'three/webgpu';
-import { attribute, mix, normalLocal, smoothstep, uv, float } from 'three/tsl';
+import { attribute, color as tslColor, float, fwidth, max, mix, normalLocal, smoothstep, uv } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type {
   KerbReturn,
@@ -1152,6 +1152,9 @@ export function buildWorld(scene: SceneDescription): World {
   const markMat = flatMaterial();
   const markMesh = new THREE.Mesh(markings.build(), markMat);
   markMesh.name = 'lane-markings';
+  // Shadowed like the road under it: unshadowed, a marking glowed through
+  // every building and car shadow that crossed it.
+  markMesh.receiveShadow = true;
   root.add(markMesh);
   track('lane_markings', markMesh);
 
@@ -1208,7 +1211,11 @@ export function buildWorld(scene: SceneDescription): World {
       Y.reference,
       C.referenceLine,
     );
+    // Translucent: an opaque near-black band read as a crack in the road.
     const refMat = flatMaterial();
+    refMat.transparent = true;
+    refMat.opacity = 0.5;
+    refMat.depthWrite = false;
     const refMesh = new THREE.Mesh(refBuilder.build(), refMat);
     refMesh.name = 'reference-path';
     root.add(refMesh);
@@ -1280,6 +1287,7 @@ export function buildWorld(scene: SceneDescription): World {
   const walkMat = flatMaterial();
   const walkMesh = new THREE.Mesh(walks.build(), walkMat);
   walkMesh.name = 'crosswalks';
+  walkMesh.receiveShadow = true;
   root.add(walkMesh);
   track('crosswalks', walkMesh);
   disposables.push(walkMesh.geometry, walkMat);
@@ -1552,6 +1560,7 @@ function buildTrafficLights(
     const mat = lampMaterial(signalColor[p]);
     disposables.push(mat);
     const mesh = new THREE.InstancedMesh(lensGeo, mat, n);
+    mesh.name = `signal-lamp-${p}`;
     mesh.frustumCulled = false;
     return mesh;
   });
@@ -1886,7 +1895,7 @@ function surfaceMaterial(): THREE.MeshStandardNodeMaterial {
   return mat;
 }
 
-/** Markings and crosswalks: flat, bright, and never shadowed into mud. */
+/** Markings, crosswalks and the driven line: flat and bright. */
 function flatMaterial(): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     roughness: 0.6,
@@ -1919,7 +1928,11 @@ function buildingMaterial(): THREE.MeshStandardNodeMaterial {
     float(0.22),
     uv().x.div(2.1).fract().sub(0.5).abs(),
   );
-  const glass = windows.mul(mullion);
+  // Where a floor band or a mullion is narrower than about a pixel the
+  // pattern aliases into crawling moire, and MSAA cannot fix that: it runs per
+  // pixel, inside the shader. Fade to the pattern's mean (~0.45) instead.
+  const footprint = max(fwidth(heightM.div(3.4)), fwidth(uv().x.div(2.1)));
+  const glass = mix(windows.mul(mullion), float(0.45), smoothstep(float(0.3), float(0.75), footprint));
 
   // 1 on walls, 0 on the roof caps.
   const wallness = smoothstep(float(0.72), float(0.28), normalLocal.y.abs());
@@ -1945,12 +1958,17 @@ function metalMaterial(c: THREE.Color): THREE.MeshStandardNodeMaterial {
   });
 }
 
-/** Lit signal lens: unlit so it reads as emissive under a bright sky. */
+/**
+ * Lit signal lens: unlit, so it reads as lit under a bright sky. The colour
+ * is emissive over a black base -- the same pixel -- so it also lands in the
+ * display chain's emissive buffer and blooms (Renderer.tsx).
+ */
 function lampMaterial(hex: string): THREE.MeshBasicNodeMaterial {
-  return new THREE.MeshBasicNodeMaterial({
-    color: new THREE.Color(hex),
-    toneMapped: false,
-  });
+  const mat = new THREE.MeshBasicNodeMaterial({ color: 0x000000 });
+  // Typed on the lit materials only, but NodeMaterial.setupLighting reads
+  // it for every node material, the unlit basic one included.
+  (mat as unknown as { emissiveNode: unknown }).emissiveNode = tslColor(hex);
+  return mat;
 }
 
 /* ------------------------------------------------------------------ */

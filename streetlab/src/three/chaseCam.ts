@@ -11,6 +11,11 @@ import type { CameraView, Pose } from '../schema';
 import { clamp, damp, dampAngle } from '../units';
 import type { HeightFn } from './terrain';
 
+/** Vertical field of view, degrees. */
+const VIEW_FOV = 52;
+/** Overhead: tan(18) / tan(26) = 0.67, so the camera sits 1.5x higher to frame the same ground. */
+const OVERHEAD_FOV = 36;
+
 /** Closest a floating camera may get to the ground beneath it. */
 const MIN_CLEARANCE_M = 1.2;
 /** The car is underground once its surface is this far below the terrain. */
@@ -109,7 +114,7 @@ export class ChaseCamera {
   private readonly fwd = new THREE.Vector3();
 
   constructor(aspect = 16 / 9) {
-    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.3, 1400);
+    this.camera = new THREE.PerspectiveCamera(VIEW_FOV, aspect, 0.3, 1400);
     this.camera.position.set(0, 12, 24);
   }
 
@@ -371,7 +376,9 @@ export class ChaseCamera {
       }
 
       case 'overhead':
-        this.desired.set(this.vx - fx * 6, g + 46 + t * 18, this.vz - fz * 6);
+        // A long lens from higher up (see OVERHEAD_FOV): the same ground in
+        // frame, but building walls lean in far less around the edges.
+        this.desired.set(this.vx - fx * 9, g + 69 + t * 27, this.vz - fz * 9);
         this.desiredLook.set(ex + fx * 10, g, ez + fz * 10);
         break;
 
@@ -405,8 +412,10 @@ export class ChaseCamera {
     // road and ground z-fought from the cockpit; 0.15 clears every cabin
     // surface (a 0.07 m half-height at the near plane) at half that loss.
     const near = view === 'cockpit' && this.mount ? 0.15 : 0.3;
-    if (this.camera.near !== near) {
+    const fov = view === 'overhead' ? OVERHEAD_FOV : VIEW_FOV;
+    if (this.camera.near !== near || this.camera.fov !== fov) {
       this.camera.near = near;
+      this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
 

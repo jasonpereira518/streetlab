@@ -83,14 +83,19 @@ export const signalColor = {
  * Sun/sky presets driven by the `time_of_day` render parameter. `ambient` is deliberately high relative to `intensity`: in a
  * light theme a shadow must read as a soft grey wash, not a black hole, so the
  * hemisphere fill carries most of the exposure and the sun supplies contrast.
+ * `exposure` is the display grade's gain (Renderer.tsx `createDisplayChain`):
+ * it pulls the bright presets back from washed out without touching the
+ * lights, so the detector, which never runs the grade, sees the same scene.
  */
 export const lighting = {
-  morning: { sky: '#DCEAF6', horizon: '#F3EEE4', sun: '#FFE9C9', ground: '#D8D2C6', elev: 0.42, azim: 1.9, intensity: 1.35, ambient: 2.5 },
-  midday: { sky: '#CFE3F5', horizon: '#EFF4F8', sun: '#FFFAF0', ground: '#D6D3CB', elev: 0.95, azim: 0.9, intensity: 1.55, ambient: 2.7 },
-  golden: { sky: '#E8D9E8', horizon: '#FFE2C2', sun: '#FFD39B', ground: '#DCCBB8', elev: 0.24, azim: 2.6, intensity: 1.5, ambient: 2.35 },
-  overcast: { sky: '#DEE4EA', horizon: '#E9EDF1', sun: '#F2F5F8', ground: '#D5D8DB', elev: 0.7, azim: 1.2, intensity: 0.55, ambient: 3.1 },
+  morning: { sky: '#DCEAF6', horizon: '#F3EEE4', sun: '#FFE9C9', ground: '#D8D2C6', elev: 0.42, azim: 1.9, intensity: 1.35, ambient: 2.5, exposure: 0.9 },
+  midday: { sky: '#CFE3F5', horizon: '#EFF4F8', sun: '#FFFAF0', ground: '#D6D3CB', elev: 0.95, azim: 0.9, intensity: 1.55, ambient: 2.7, exposure: 0.82 },
+  golden: { sky: '#E8D9E8', horizon: '#FFE2C2', sun: '#FFD39B', ground: '#DCCBB8', elev: 0.24, azim: 2.6, intensity: 1.5, ambient: 2.35, exposure: 0.92 },
+  overcast: { sky: '#DEE4EA', horizon: '#E9EDF1', sun: '#F2F5F8', ground: '#D5D8DB', elev: 0.7, azim: 1.2, intensity: 0.55, ambient: 3.1, exposure: 0.9 },
   // Moonlit: dark enough that the ego's headlight beams carry the road ahead.
-  night: { sky: '#0D1626', horizon: '#1B283B', sun: '#AFC3E8', ground: '#22262C', elev: 0.62, azim: 1.3, intensity: 0.4, ambient: 0.95 },
+  // The horizon (also the fog colour) sits below the moonlit road's
+  // brightness; brighter, the fog washed the far street out to grey.
+  night: { sky: '#0D1626', horizon: '#101824', sun: '#AFC3E8', ground: '#22262C', elev: 0.62, azim: 1.3, intensity: 0.4, ambient: 0.95, exposure: 1 },
 } as const;
 
 export type LightingPreset = keyof typeof lighting;
