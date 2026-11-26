@@ -276,14 +276,16 @@ export class ChaseCamera {
     const list: THREE.Object3D[] = Array.isArray(blockers)
       ? [...(blockers as readonly THREE.Object3D[])]
       : [blockers as THREE.Object3D];
-    const saved: [THREE.Material, THREE.Side][] = [];
+    // Keyed by material: building chunks share one, and a second record of
+    // it (already DoubleSide) would be restored last and stick.
+    const saved = new Map<THREE.Material, THREE.Side>();
     for (const root of list) {
       if (!root.visible) continue;
       root.traverse((o: THREE.Object3D) => {
         const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
         if (!m) return;
         for (const mat of Array.isArray(m) ? m : [m]) {
-          saved.push([mat, mat.side]);
+          if (!saved.has(mat)) saved.set(mat, mat.side);
           mat.side = THREE.DoubleSide;
         }
       });

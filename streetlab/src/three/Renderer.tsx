@@ -25,13 +25,13 @@ import {
   vec4,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import type { CameraView, LayerKey, StateUpdate } from '../schema';
+import type { CameraView, LayerKey, SceneDescription, StateUpdate } from '../schema';
 import { perfMetrics } from '../perf/perfMetrics';
 import { frameBus, hasPipeline, headlightsOn, useSimStore } from '../store/simStore';
 import type { SimStoreState } from '../store/simStore';
 import { color as tokens, lighting } from '../ui/theme';
 import type { LightingPreset } from '../ui/theme';
-import { buildWorld } from './world';
+import { buildWorldSteps } from './world';
 import type { HeightFn } from './terrain';
 import type { World } from './world';
 import { EgoVehicle, type TurnSignal } from './ego';
@@ -57,6 +57,10 @@ const SHADOW_MAP = 2048;
 const SHADOW_TEXEL = (2 * SHADOW_EXTENT) / SHADOW_MAP;
 /** Outline tint for the driving source's detections; shadow boxes stay purple. */
 const PERCEIVED_OUTLINE = '#2DD4BF';
+/** Main-thread time a scene build may take per display frame. */
+const BUILD_SLICE_MS = 6;
+/** The cockpit cut: the view dips to black and back over this long. */
+const COCKPIT_DIP_MS = 140;
 
 export type { Backend };
 
@@ -346,6 +350,7 @@ function createRadarCone(): { mesh: THREE.Mesh; dispose(): void } {
 export function Renderer() {
   const hostRef = useRef<HTMLDivElement>(null);
   const [stats, setStats] = useState<RenderStats | null>(null);
+  const [building, setBuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -375,7 +380,7 @@ export function Renderer() {
         `[streetlab] renderer backend: ${created.backend}` +
           (created.backend === 'webgl2' ? ' (WebGPU unavailable — fell back)' : ''),
       );
-      cleanup = mount(host, created, setStats);
+      cleanup = mount(host, created, setStats, setBuilding);
     })();
 
     return () => {
@@ -390,6 +395,11 @@ export function Renderer() {
         <div className="viewport-error" role="alert">
           <strong>3D renderer unavailable</strong>
           <span>{error}</span>
+        </div>
+      )}
+      {building && (
+        <div className="viewport-veil" role="status">
+          Building scene…
         </div>
       )}
       {stats && (
@@ -413,6 +423,7 @@ function mount(
   host: HTMLElement,
   created: { renderer: THREE.WebGPURenderer; canvas: HTMLCanvasElement; backend: Backend },
   setStats: (s: RenderStats) => void,
+  setBuilding: (b: boolean) => void,
 ): () => void {
   const { renderer, canvas, backend } = created;
 
@@ -508,8 +519,9 @@ function mount(
   let world: World | null = null;
   let builtEpoch = -1;
   let sunDir = new THREE.Vector3(0.6, 0.8, 0.4);
-  // The merged building mesh (see world.ts), reused as the chase camera's
-  // occlusion geometry so it never has to build its own spatial structure.
+  // The building chunks (one merged mesh per cell, see world.ts), reused as
+  // the chase camera's occlusion geometry: a ray skips every chunk whose
+  // bounding sphere it misses, so no spatial structure of its own is needed.
   // Captured once per scene build rather than looked up every frame.
   // Trees ride along: a canopy between the camera and the car hides it too.
   let blockers: THREE.Object3D[] = [];
@@ -564,16 +576,67 @@ function mount(
 
   let ground_: HeightFn | null = null;
 
+  /**
+   * A scene switch is built a slice per display frame (`stepBuild`) and its
+   * shaders compiled off the frame loop, while the previous world stays on
+   * screen under a veil; then swapped in whole. One long synchronous build
+   * froze the view for 0.7-2 s (docs/measurements/2026-11-23-render-baseline.md).
+   */
+  let pending: {
+    epoch: number;
+    scene: SceneDescription;
+    steps: Generator<void, World, void>;
+    /** Set once the build is done and its shaders are compiling. */
+    built: World | null;
+  } | null = null;
+
   const rebuildWorld = (state: SimStoreState) => {
-    if (!state.scene || state.sceneEpoch === builtEpoch) return;
+    if (!state.scene || state.sceneEpoch === builtEpoch || state.sceneEpoch === pending?.epoch) return;
+    cancelBuild();
+    pending = { epoch: state.sceneEpoch, scene: state.scene, steps: buildWorldSteps(state.scene), built: null };
+    setBuilding(true);
+  };
+
+  /** A newer scene supersedes the one being built: drop everything it made. */
+  const cancelBuild = () => {
+    if (!pending) return;
+    if (pending.built) pending.built.dispose();
+    else pending.steps.return(undefined as never);
+    pending = null;
+  };
+
+  const stepBuild = () => {
+    const job = pending;
+    if (!job || job.built) return;
+    const until = performance.now() + BUILD_SLICE_MS;
+    for (;;) {
+      const r = job.steps.next();
+      if (r.done) {
+        job.built = r.value;
+        // Compile against the live scene (its lights decide the shader
+        // variants), then swap. A failed compile still swaps: the first
+        // render compiles synchronously, as before.
+        const swapIn = () => {
+          if (pending === job) swapWorld(job);
+        };
+        renderer.compileAsync(job.built.root, cam.camera, scene).then(swapIn, swapIn);
+        return;
+      }
+      if (performance.now() >= until) return;
+    }
+  };
+
+  const swapWorld = (job: { epoch: number; scene: SceneDescription; built: World | null }) => {
+    pending = null;
+    setBuilding(false);
     world?.dispose();
     if (world) scene.remove(world.root);
-    world = buildWorld(state.scene);
+    world = job.built!;
     scene.add(world.root);
     // Everything that moves over the ground asks the world where it is. On a
     // flat scene that is null and nothing changes; on a hilly one the flat
     // backdrop plane drops below the lowest ground, so it can never cover it.
-    ground_ = state.scene.terrain ? world.heightAt : null;
+    ground_ = job.scene.terrain ? world.heightAt : null;
     ground.mesh.position.y = Math.min(-0.01, world.groundMin - 1);
     cam.setGround(ground_);
     const built = world;
@@ -581,14 +644,14 @@ function mount(
       const g = built.groundFor(heading);
       return g ? g(x, y) : 0;
     });
-    builtEpoch = state.sceneEpoch;
+    builtEpoch = job.epoch;
     // A new world means the previous frames describe a different place;
     // nothing in them is worth interpolating from.
     timeline.reset();
     blockers = ['buildings', 'trees']
       .map((n) => world!.root.getObjectByName(n))
       .filter((o): o is THREE.Object3D => !!o);
-    applyLayers(state.layers);
+    applyLayers(useSimStore.getState().layers);
     cameraReset = true;
   };
 
@@ -610,6 +673,7 @@ function mount(
     if (state.layers !== prev.layers) applyLayers(state.layers);
     if (state.params !== prev.params) applyParams(state.params);
     if (state.cameraView !== prev.cameraView) {
+      if ((state.cameraView === 'cockpit') !== (prev.cameraView === 'cockpit')) dipToBlack();
       cameraView = state.cameraView;
       applyLayers(state.layers);
     }
@@ -621,6 +685,17 @@ function mount(
     applyParams(s.params);
     applyLayers(s.layers);
   }
+
+  // Into or out of the cabin is a cut, not a move: the cabin is modelled for
+  // the eye point only, so flying the camera there would pass through its
+  // shell. A brief dip to black hides the jump.
+  const dipToBlack = () => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    canvas.animate?.([{ filter: 'brightness(0)' }, { filter: 'brightness(1)' }], {
+      duration: COCKPIT_DIP_MS,
+      easing: 'ease-out',
+    });
+  };
 
   /* ---- resize ---- */
 
@@ -759,6 +834,7 @@ function mount(
     const dt = Math.min(0.1, (now - lastTime) / 1000);
     lastTime = now;
 
+    stepBuild();
     timeline.advance(dt);
     const frame = frameBus.latest;
     const sample = timeline.sample();
@@ -813,7 +889,9 @@ function mount(
     // JPEG encode and ~0.5 MB/s over the socket, all of which `_ingest_frame`
     // (ws_server.py) discards the instant it arrives because there is no
     // pipeline to hand it to.
-    if (frame && hasPipeline(useSimStore.getState().perception)) {
+    // Not mid-switch: the old world is still on screen, and a detector frame
+    // of it posed in the new scene's coordinates would be garbage to score.
+    if (frame && !pending && hasPipeline(useSimStore.getState().perception)) {
       // Detector capture: driven off the ego pose directly, never off `cam`
       // (the user's view camera) or `cameraView`, so this is unaffected by
       // which view the user has selected. Triggered only after the main
@@ -890,6 +968,7 @@ function mount(
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointercancel', onPointerUp);
     canvas.removeEventListener('wheel', onWheel);
+    cancelBuild();
     world?.dispose();
     ego.dispose();
     cabin.dispose();

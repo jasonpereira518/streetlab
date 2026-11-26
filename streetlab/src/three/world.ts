@@ -883,11 +883,52 @@ function polylineBand(
   }
 }
 
+/** Build in one go: tests, and anything that cannot wait a frame. */
 export function buildWorld(scene: SceneDescription): World {
-  const root = new THREE.Group();
+  const steps = buildWorldSteps(scene);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * The same build in slices: each `next()` runs one section (the buildings in
+ * batches), so the renderer can spread a scene switch over several frames
+ * instead of freezing for one long one. `return()` on an unfinished build
+ * disposes everything it had made.
+ */
+export function* buildWorldSteps(scene: SceneDescription): Generator<void, World, void> {
+  const parts: WorldParts = { root: new THREE.Group(), disposables: [], done: false };
+  try {
+    const world = yield* worldSections(scene, parts);
+    parts.done = true;
+    return world;
+  } finally {
+    if (!parts.done) {
+      for (const d of parts.disposables) d.dispose();
+      parts.root.clear();
+    }
+  }
+}
+
+interface WorldParts {
+  root: THREE.Group;
+  disposables: Array<{ dispose(): void }>;
+  done: boolean;
+}
+
+/** Buildings are merged per square cell this wide (m): frustum culling then
+ * skips the ones off screen, and the shadow pass draws only those near the car. */
+const BUILDING_CELL_M = 256;
+/** Buildings extruded per slice of the build. */
+const BUILDINGS_PER_STEP = 250;
+
+function* worldSections(scene: SceneDescription, parts: WorldParts): Generator<void, World, void> {
+  const root = parts.root;
   root.name = 'world';
 
-  const disposables: Array<{ dispose(): void }> = [];
+  const disposables = parts.disposables;
   const layerNodes = new Map<LayerKey, THREE.Object3D[]>();
   const track = (layer: LayerKey, obj: THREE.Object3D) => {
     const list = layerNodes.get(layer) ?? [];
@@ -1015,6 +1056,8 @@ export function buildWorld(scene: SceneDescription): World {
   root.add(paveMesh);
   disposables.push(roadMesh.geometry, paveMesh.geometry, surfaceMat);
 
+  yield;
+
   /* -------- bridges and tunnel portals -------- */
 
   if (structures.size) {
@@ -1046,6 +1089,8 @@ export function buildWorld(scene: SceneDescription): World {
     root.add(structMesh);
     disposables.push(structMesh.geometry, structMat);
   }
+
+  yield;
 
   /* -------- lane markings -------- */
 
@@ -1158,6 +1203,8 @@ export function buildWorld(scene: SceneDescription): World {
   root.add(markMesh);
   track('lane_markings', markMesh);
 
+  yield;
+
   /* -------- the driven line -------- */
 
   // What a vehicle heading `heading` stands on: a structure it drives along,
@@ -1223,6 +1270,8 @@ export function buildWorld(scene: SceneDescription): World {
     disposables.push(refMesh.geometry, refMat);
   }
   disposables.push(markMesh.geometry, markMat);
+
+  yield;
 
   /* -------- crosswalks -------- */
 
@@ -1292,13 +1341,17 @@ export function buildWorld(scene: SceneDescription): World {
   track('crosswalks', walkMesh);
   disposables.push(walkMesh.geometry, walkMat);
 
+  yield;
+
   /* -------- buildings -------- */
 
   if (scene.buildings.length) {
-    const geos: THREE.BufferGeometry[] = [];
+    const cells = new Map<string, THREE.BufferGeometry[]>();
     const facade = new THREE.Color();
     const roof = new THREE.Color();
+    let built = 0;
     for (const b of scene.buildings) {
+      if (++built % BUILDINGS_PER_STEP === 0) yield;
       const shape = new THREE.Shape(
         b.footprint.map(([x, y]) => new THREE.Vector2(x, y)),
       );
@@ -1337,21 +1390,34 @@ export function buildWorld(scene: SceneDescription): World {
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geo.clearGroups();
       geo.deleteAttribute('uv2');
-      geos.push(geo);
+      // Binned by the footprint's first corner: a building straddling a cell
+      // line lands wholly in one, and the cell's bounds simply grow to fit.
+      const [cx, cy] = b.footprint[0];
+      const key = `${Math.floor(cx / BUILDING_CELL_M)},${Math.floor(cy / BUILDING_CELL_M)}`;
+      const list = cells.get(key);
+      if (list) list.push(geo);
+      else cells.set(key, [geo]);
     }
-    const merged = mergeGeometries(geos, false);
-    for (const g of geos) g.dispose();
-    if (merged) {
-      const mat = buildingMaterial();
+    const mat = buildingMaterial();
+    const group = new THREE.Group();
+    group.name = 'buildings';
+    for (const [key, geos] of cells) {
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (!merged) continue;
       const mesh = new THREE.Mesh(merged, mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      mesh.name = 'buildings';
-      root.add(mesh);
-      track('buildings', mesh);
-      disposables.push(merged, mat);
+      mesh.name = `buildings-${key}`;
+      group.add(mesh);
+      disposables.push(merged);
     }
+    root.add(group);
+    track('buildings', group);
+    disposables.push(mat);
   }
+
+  yield;
 
   /* -------- trees -------- */
 
@@ -1412,6 +1478,8 @@ export function buildWorld(scene: SceneDescription): World {
     disposables.push(trunkGeo, canopyGeo, trunkMat, canopyMat);
   }
 
+  yield;
+
   /* -------- traffic lights -------- */
 
   const signals = buildTrafficLights(scene, disposables, heightAt);
@@ -1419,6 +1487,8 @@ export function buildWorld(scene: SceneDescription): World {
     root.add(signals.group);
     track('traffic_lights', signals.group);
   }
+
+  yield;
 
   /* -------- stop signs -------- */
 
@@ -1428,6 +1498,8 @@ export function buildWorld(scene: SceneDescription): World {
     track('traffic_lights', group);
   }
 
+  yield;
+
   /* -------- street name signs -------- */
 
   if (scene.street_signs.length) {
@@ -1435,6 +1507,8 @@ export function buildWorld(scene: SceneDescription): World {
     root.add(group);
     track('labels', group);
   }
+
+  yield;
 
   /* -------- terrain -------- */
 

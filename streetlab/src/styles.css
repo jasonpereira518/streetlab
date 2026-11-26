@@ -456,6 +456,25 @@ canvas {
 .stat-backend--webgpu { color: var(--c-accent-ink); }
 .stat-backend--webgl2 { color: var(--c-warn-ink); }
 
+/* Over the previous scene while the next one builds (Renderer.tsx). Fades in
+   late, so a fast switch never flashes it. */
+.viewport-veil {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--c-surface) 72%, transparent);
+  color: var(--c-text-muted);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  transition: opacity var(--dur-panel) var(--ease) 150ms;
+}
+@starting-style {
+  .viewport-veil { opacity: 0; }
+}
+
 .viewport-error {
   position: absolute;
   inset: 0;
