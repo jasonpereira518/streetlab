@@ -46,7 +46,8 @@ const LAST_FRAME_MS = 100;
 
 const LAUNCH_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan,WebGPU', '--use-angle=default'];
 
-const browser = await chromium.launch({ args: LAUNCH_ARGS });
+// Installed Chrome by default (no Playwright browser download); PW_CHANNEL=chromium for the bundled one.
+const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? 'chrome', args: LAUNCH_ARGS });
 const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
 const page = await context.newPage();
 

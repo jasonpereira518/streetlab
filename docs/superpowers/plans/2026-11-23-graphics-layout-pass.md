@@ -125,6 +125,52 @@ Verified in `node_modules/three` r0.185.1: the post chain class is `THREE.Render
 - Re-run the frame-time capture and the screenshot set; one write-up per renderer phase in `docs/measurements/`, with commit and date.
 - Regenerate the README screenshots and `hero.gif` (`scripts/capture_screenshots.mjs`, `capture_hero_gif.mjs`); update the UI descriptions in `DEMO.md`. No performance number goes in the README unless it was measured.
 
+## As built (2026-11-26)
+
+All seven phases are on the local branch `claude/graphics-pass`, which is unpushed with no PRs:
+
+| Phase | Commit |
+|---|---|
+| 0 | `fc8eb5e` |
+| 1 | `a41593f` |
+| 2 | `e772a95`, `c89f6f1` |
+| 3 | `25648e3` |
+| 4 | `666e6eb` |
+| 5 | `b50011e` |
+| 6 | `411c587`, `69a81c9` |
+| 7 | this commit |
+
+Each phase passed vitest, tsc and the Chrome e2e suite before its commit. The only failure seen was
+`location.spec.ts`, which needs live Overpass; it fails identically on `main` and passed on a clean run.
+
+Departures from the plan:
+- **Phase 1:**
+  - The Focus key is `.`, not `H`.
+  - The telemetry strip is 148 px, not 132: the Vehicle card's battery row collided below that.
+- **Phase 3:**
+  - The grade is a pivot contrast plus `saturation()`, not `cdl`. `cdl` computes luma before slope, which shifts
+    hue once slope is not 1.
+  - Exposure is a per-preset field in `lighting`.
+  - The shadow camera mask is the detector mask plus EGO.
+- **Phase 4:**
+  - Text never uses `textFaint`. Body text moved to `textMuted`, and semantic text to new ink shades.
+  - The spacing scale exists as tokens but was not swept through the stylesheet.
+  - Exits stay instant.
+- **Phase 5:** with one drawer open, the other's rail sits under the scrim. The toolbar's Settings, a tab, or a
+  preset opens the inspector and closes the sidebar.
+- **Phase 6:**
+  - Building cells are 256 m, not 128: 128 added about 25 draws at night with no measurable gain under the 60 Hz cap.
+  - `compileAsync` runs before the swap.
+  - About 200-300 ms of first-render work remains.
+- **Phase 7:** `address-search.png` was not regenerated. Overpass returned 502 during capture, so the old image is
+  kept.
+
+Still open:
+- The ML gate run after Phase 3.
+- `bash scripts/build_app.sh` on the Tauri WebView.
+- An uncapped frame-time capture.
+- `address-search.png`.
+
 ## Held for the models and environment pass
 
 Found during this survey and deliberately not planned here: pedestrians, cyclists and motorcycles are drawn as scaled-down cars; traffic cars have no lit lamps, so bloom has nothing to pick up on them; stop-sign backs are red; there are no street lamps or lit windows; unlit sign faces glow at night.

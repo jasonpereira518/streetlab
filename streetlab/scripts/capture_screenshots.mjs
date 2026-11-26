@@ -42,7 +42,8 @@ async function newPage(browser) {
   return context.newPage();
 }
 
-const browser = await chromium.launch({ args: LAUNCH_ARGS });
+// Installed Chrome by default (no Playwright browser download); PW_CHANNEL=chromium for the bundled one.
+const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? 'chrome', args: LAUNCH_ARGS });
 
 // hero.png + address-search.png + performance-overlay.png: real backend,
 // real OSM data, driven live.
