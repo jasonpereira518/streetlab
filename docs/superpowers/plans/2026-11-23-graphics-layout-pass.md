@@ -166,10 +166,14 @@ Departures from the plan:
   kept.
 
 Still open:
-- The ML gate run after Phase 3.
-- `bash scripts/build_app.sh` on the Tauri WebView.
-- An uncapped frame-time capture.
-- `address-search.png`.
+- `address-search.png`, when Overpass is up.
+- A detector-quality check on a scene where the ML detector detects anything. Live ML recall is 0 on Nob Hill both
+  before and after (`docs/measurements/2026-11-26-display-chain.md`).
+
+Done after the phases:
+- The uncapped capture: chase and night p99 fell from 14-16 ms to 3-4 ms
+  (`docs/measurements/2026-11-26-uncapped-headroom.md`).
+- The packaged app: WebGL2 in WKWebView, 60 fps, with the chain working.
 
 ## Held for the models and environment pass
 

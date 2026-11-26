@@ -42,9 +42,40 @@ The sheets are in `2026-11-26-display-chain/`.
 - Nob Hill's facades are dark before and after. The OSM colours are dark browns and navies, and those walls are in
   shade. The grade adds a little contrast but did not cause it. It belongs to the environment pass.
 
-## Not done
+## Detector check (in place of the ML gate run)
 
-- The ML gate run. Shadows (now ego-casting, with a fixed layer mask), fog and lamp emission reach the detector's
-  frames.
-- The packaged Tauri app (WKWebView, possibly WebGL2), to see the chain there.
-- Uncapped headroom.
+The ML gates (`docs/measurements/2026-08-26-cycle5-phase2-gates.md`) score a frozen 60-frame benchmark, so they
+cannot see a renderer change. The live closed-loop runner (`scripts/closed_loop_eval.cjs`) is still a stub.
+
+Instead I ran a live check, the same way on both sides:
+- **Backend:** `streetlab serve --source osm --perception ml --seed 7`, with the ML pipeline running in shadow
+  beside ground truth.
+- **Frontend:** driven by Playwright for 90 s after a 10 s warm-up, on the `f9facf4` build and then the Phase 7
+  build.
+- **Recorded:** every `state_update`'s `perception` block, read off the socket.
+
+| build | ticks | detector frames received / dropped | detector ms (mean) | recall | precision | degraded |
+|---|---|---|---|---|---|---|
+| before (`f9facf4`) | 5092 | 1004 / 23 | 79.1 | 0 | null | 0 |
+| after (`0c5bed8`) | 5249 | 995 / 4 | 74.4 | 0 | null | 0 |
+
+On both builds the detector matches no ground-truth vehicle on Nob Hill. That is the Cycle 4 and Cycle 5 result:
+zero vehicle detections there. So this check cannot show a regression; recall has nowhere lower to go.
+
+What it does show:
+- **Pipeline health:** the pipeline receives the new renderer's frames at the same rate and latency, never reports
+  degraded, and the display grade does not reach it.
+- **Effect on detection:** unmeasurable while recall is zero. Whether the shadow, fog and lamp changes help or hurt
+  detection needs a scene where the detector detects something.
+
+## Packaged app
+
+`bash scripts/build_app.sh` produced a 53 MB `StreetLab.app` with a 49 MB sidecar. Launched, the app reported:
+- **Backend:** WebGL2. WKWebView takes the fallback.
+- **Frame rate:** 60-61 fps on Nob Hill, about 100 draws.
+
+On WebGL2 the chain ran and the image is correctly exposed: grade, shadows and no dark frame.
+
+## Not measured
+
+- Uncapped headroom inside WKWebView.
