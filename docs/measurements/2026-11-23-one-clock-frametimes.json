@@ -1,0 +1,467 @@
+{
+ "before": {
+  "commit": "3520f48",
+  "date": "2026-11-23T06:10:24.354Z",
+  "uptime": {
+   "start": "1:10  up 4 days,  3:01, 1 user, load averages: 6.55 27.96 33.91",
+   "end": "1:15  up 4 days,  3:06, 1 user, load averages: 7.97 15.63 26.27"
+  },
+  "options": {
+   "dpr": "1",
+   "runs": "2",
+   "port": "4199",
+   "out": "/private/tmp/claude-501/-Users-jasonpereira-Projects-claude-worktrees-streetlab-wonderful-wilson-2a4d04/5b0cd087-0e59-4580-b41f-3d8449882bbd/scratchpad/ft-before.json",
+   "uncapped": false,
+   "headed": false,
+   "scale": "1",
+   "channel": "chrome",
+   "launchArgs": [
+    "--enable-unsafe-webgpu",
+    "--enable-features=Vulkan,WebGPU",
+    "--use-angle=default"
+   ]
+  },
+  "runs": [
+   {
+    "dpr": 1,
+    "run": 1,
+    "backend": "WebGPU",
+    "adapter": "apple metal-3",
+    "scenario": "Load Nob Hill",
+    "segments": {
+     "chase": {
+      "frames": 3601,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 16.8,
+      "over25": 0,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 92
+     },
+     "cockpit": {
+      "frames": 1791,
+      "fps": 59.7,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 183.4,
+      "over25": 1,
+      "over50": 1,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 62
+     },
+     "night": {
+      "frames": 1800,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 33.3,
+      "over25": 1,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 131
+     },
+     "switch": {
+      "frames": 855,
+      "fps": 57,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 783.2,
+      "over25": 2,
+      "over50": 1,
+      "longTasks": 2,
+      "longTaskMs": 802,
+      "longTaskMax": 638,
+      "draws": 74
+     }
+    }
+   },
+   {
+    "dpr": 1,
+    "run": 2,
+    "backend": "WebGPU",
+    "adapter": "apple metal-3",
+    "scenario": "Load Nob Hill",
+    "segments": {
+     "chase": {
+      "frames": 3600,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 16.8,
+      "over25": 0,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 90
+     },
+     "cockpit": {
+      "frames": 1800,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 16.8,
+      "over25": 0,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 124
+     },
+     "night": {
+      "frames": 1800,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 16.8,
+      "over25": 0,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 117
+     },
+     "switch": {
+      "frames": 841,
+      "fps": 56.1,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 1016.6,
+      "over25": 2,
+      "over50": 1,
+      "longTasks": 2,
+      "longTaskMs": 1037,
+      "longTaskMax": 842,
+      "draws": 74
+     }
+    }
+   }
+  ]
+ },
+ "after": {
+  "commit": "e772a95",
+  "date": "2026-11-23T06:15:45.790Z",
+  "uptime": {
+   "start": "1:15  up 4 days,  3:06, 1 user, load averages: 8.49 15.49 26.10",
+   "end": "1:20  up 4 days,  3:11, 1 user, load averages: 10.69 15.19 22.76"
+  },
+  "options": {
+   "dpr": "1",
+   "runs": "2",
+   "port": "4199",
+   "out": "/private/tmp/claude-501/-Users-jasonpereira-Projects-claude-worktrees-streetlab-wonderful-wilson-2a4d04/5b0cd087-0e59-4580-b41f-3d8449882bbd/scratchpad/ft-after2.json",
+   "uncapped": false,
+   "headed": false,
+   "scale": "1",
+   "channel": "chrome",
+   "launchArgs": [
+    "--enable-unsafe-webgpu",
+    "--enable-features=Vulkan,WebGPU",
+    "--use-angle=default"
+   ]
+  },
+  "runs": [
+   {
+    "dpr": 1,
+    "run": 1,
+    "backend": "WebGPU",
+    "adapter": "apple metal-3",
+    "scenario": "Load Nob Hill",
+    "segments": {
+     "chase": {
+      "frames": 3596,
+      "fps": 59.9,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 66.7,
+      "over25": 2,
+      "over50": 1,
+      "longTasks": 1,
+      "longTaskMs": 62,
+      "longTaskMax": 62,
+      "draws": 87
+     },
+     "cockpit": {
+      "frames": 1800,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 16.8,
+      "over25": 0,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 57
+     },
+     "night": {
+      "frames": 1801,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 16.8,
+      "over25": 0,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 124
+     },
+     "switch": {
+      "frames": 845,
+      "fps": 56.3,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 949.9,
+      "over25": 3,
+      "over50": 1,
+      "longTasks": 2,
+      "longTaskMs": 971,
+      "longTaskMax": 796,
+      "draws": 74
+     }
+    }
+   },
+   {
+    "dpr": 1,
+    "run": 2,
+    "backend": "WebGPU",
+    "adapter": "apple metal-3",
+    "scenario": "Load Nob Hill",
+    "segments": {
+     "chase": {
+      "frames": 3598,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 33.4,
+      "over25": 2,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 86
+     },
+     "cockpit": {
+      "frames": 1800,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 16.8,
+      "over25": 0,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 146
+     },
+     "night": {
+      "frames": 1799,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 33.4,
+      "over25": 1,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 117
+     },
+     "switch": {
+      "frames": 852,
+      "fps": 56.8,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 766.7,
+      "over25": 3,
+      "over50": 2,
+      "longTasks": 2,
+      "longTaskMs": 787,
+      "longTaskMax": 571,
+      "draws": 75
+     }
+    }
+   }
+  ]
+ },
+ "after_loaded": {
+  "commit": "e772a95",
+  "date": "2026-11-23T06:04:27.596Z",
+  "uptime": {
+   "start": "1:04  up 4 days,  2:55, 1 user, load averages: 42.24 61.40 43.25",
+   "end": "1:09  up 4 days, 3 hrs, 1 user, load averages: 9.00 31.01 35.20"
+  },
+  "options": {
+   "dpr": "1",
+   "runs": "2",
+   "port": "4199",
+   "out": "/private/tmp/claude-501/-Users-jasonpereira-Projects-claude-worktrees-streetlab-wonderful-wilson-2a4d04/5b0cd087-0e59-4580-b41f-3d8449882bbd/scratchpad/ft-after.json",
+   "uncapped": false,
+   "headed": false,
+   "scale": "1",
+   "channel": "chrome",
+   "launchArgs": [
+    "--enable-unsafe-webgpu",
+    "--enable-features=Vulkan,WebGPU",
+    "--use-angle=default"
+   ]
+  },
+  "runs": [
+   {
+    "dpr": 1,
+    "run": 1,
+    "backend": "WebGPU",
+    "adapter": "apple metal-3",
+    "scenario": "Load Nob Hill",
+    "segments": {
+     "chase": {
+      "frames": 3511,
+      "fps": 58.5,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 466.7,
+      "over25": 13,
+      "over50": 8,
+      "longTasks": 8,
+      "longTaskMs": 1163,
+      "longTaskMax": 457,
+      "draws": 85
+     },
+     "cockpit": {
+      "frames": 1799,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 50,
+      "over25": 1,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 58
+     },
+     "night": {
+      "frames": 1791,
+      "fps": 59.7,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 83.3,
+      "over25": 5,
+      "over50": 1,
+      "longTasks": 2,
+      "longTaskMs": 138,
+      "longTaskMax": 83,
+      "draws": 127
+     },
+     "switch": {
+      "frames": 847,
+      "fps": 56.5,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 883.3,
+      "over25": 3,
+      "over50": 1,
+      "longTasks": 2,
+      "longTaskMs": 901,
+      "longTaskMax": 732,
+      "draws": 74
+     }
+    }
+   },
+   {
+    "dpr": 1,
+    "run": 2,
+    "backend": "WebGPU",
+    "adapter": "apple metal-3",
+    "scenario": "Load Nob Hill",
+    "segments": {
+     "chase": {
+      "frames": 3599,
+      "fps": 60,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 33.4,
+      "over25": 2,
+      "over50": 0,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "longTaskMax": 0,
+      "draws": 86
+     },
+     "cockpit": {
+      "frames": 1797,
+      "fps": 59.9,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 50.1,
+      "over25": 2,
+      "over50": 1,
+      "longTasks": 1,
+      "longTaskMs": 65,
+      "longTaskMax": 65,
+      "draws": 105
+     },
+     "night": {
+      "frames": 1797,
+      "fps": 59.9,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 50,
+      "over25": 3,
+      "over50": 0,
+      "longTasks": 1,
+      "longTaskMs": 59,
+      "longTaskMax": 59,
+      "draws": 117
+     },
+     "switch": {
+      "frames": 858,
+      "fps": 57.2,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 16.8,
+      "max": 750,
+      "over25": 3,
+      "over50": 1,
+      "longTasks": 2,
+      "longTaskMs": 759,
+      "longTaskMax": 607,
+      "draws": 75
+     }
+    }
+   }
+  ]
+ }
+}

@@ -1636,19 +1636,31 @@ function buildTrafficLights(
   );
 
   const hidden = new THREE.Vector3(0, 0, 0);
-  const lastKey: string[] = new Array(n).fill('');
+  // What each head last showed; '' forces the first update through.
+  const lastPhase: string[] = new Array(n).fill('');
+  const lastBlink: boolean[] = new Array(n).fill(false);
 
+  // Runs every display frame, so no per-call Map or key strings.
   const update = (states: SignalState[], time: number) => {
-    const byId = new Map(states.map((s) => [s.id, s]));
     let dirty = false;
     lights.forEach((tl, i) => {
-      const st = byId.get(tl.id);
+      let st: SignalState | undefined = states[i];
+      if (st?.id !== tl.id) {
+        st = undefined;
+        // ponytail: linear scan when the wire order differs from the scene's.
+        for (const s of states) {
+          if (s.id === tl.id) {
+            st = s;
+            break;
+          }
+        }
+      }
       const phase: SignalPhase = st?.phase ?? 'off';
       // Flashing yellow blinks at 1 Hz; everything else is steady.
       const blink = phase === 'flashing_yellow' && Math.floor(time * 2) % 2 === 0;
-      const key = `${phase}${blink ? '1' : '0'}`;
-      if (lastKey[i] === key) return;
-      lastKey[i] = key;
+      if (lastPhase[i] === phase && lastBlink[i] === blink) return;
+      lastPhase[i] = phase;
+      lastBlink[i] = blink;
       dirty = true;
 
       const head = heads[i];
