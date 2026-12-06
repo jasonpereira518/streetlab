@@ -121,6 +121,11 @@ def scene_source_for(source: str, traffic: int | None = None) -> SceneSource:
     return default_source() if source == "osm" else SyntheticGrid(traffic)
 
 
+def _is_loopback(host: str) -> bool:
+    """Whether `serve --host` only accepts connections from this machine."""
+    return host in ("localhost", "127.0.0.1", "::1") or host.startswith("127.")
+
+
 def model_cache_dir() -> Path:
     """Where downloaded weights live: beside the map extracts, not among them.
 
@@ -646,7 +651,13 @@ def _serve(args) -> int:
     print(f"STREETLAB_READY {json.dumps(ready)}", flush=True)
 
     try:
-        uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
+        # No permessage-deflate over loopback (the desktop app, local dev):
+        # compressing 60 frames a second, and base64 JPEG that barely
+        # compresses, buys nothing between two processes on one machine.
+        # Hosted (0.0.0.0) keeps it for real networks.
+        uvicorn.Server(
+            uvicorn.Config(app, log_level="warning", ws_per_message_deflate=not _is_loopback(args.host))
+        ).run(sockets=[sock])
     finally:
         # Same lifecycle spot `loop.stop()` uses inside `create_app`'s
         # lifespan: process teardown, not a per-request concern.

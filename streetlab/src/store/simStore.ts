@@ -41,6 +41,7 @@ import type {
 import { LAYER_KEYS } from '../schema';
 import type { ConnectionFailure, ConnectionStatus, Transport } from '../net/transport';
 import { httpUrlForWsLabel, perfMetrics } from '../perf/perfMetrics';
+import { qualityFromUrl } from '../three/quality';
 
 /** Whether the server has an ML perception pipeline. Not `perception !==
  * null`: noisy truth sends stats without one. Gates camera-frame uploads
@@ -407,6 +408,21 @@ export const PARAM_DEFS: ParamDef[] = [
       { value: 'off', label: 'Off' },
     ],
     hint: 'Auto turns them on at night, golden hour and when overcast. H toggles.',
+  },
+  {
+    key: 'render_quality',
+    label: 'Quality',
+    kind: 'select',
+    group: 'render',
+    default: (typeof location !== 'undefined' && qualityFromUrl(location.search)) || 'auto',
+    clientOnly: true,
+    options: [
+      { value: 'auto', label: 'Auto' },
+      { value: 'high', label: 'High' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'low', label: 'Low' },
+    ],
+    hint: 'Auto lowers the view\'s resolution, then bloom, while frames are being missed. The detector camera never changes.',
   },
 ];
 

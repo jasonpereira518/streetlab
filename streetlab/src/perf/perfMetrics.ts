@@ -47,8 +47,14 @@ class PerfMetrics {
   private frameByteSamples: number[] = [];
   private healthTimer: ReturnType<typeof setInterval> | null = null;
   private healthUrl: string | null = null;
+  /** Samples landed while nobody was watching; folded in on the next read. */
+  private stale = false;
 
   get current(): PerfSnapshot {
+    if (this.stale) {
+      this.stale = false;
+      this.snap = { ...this.snap, ...this.derived() };
+    }
     return this.snap;
   }
 
@@ -69,6 +75,25 @@ class PerfMetrics {
     this.set({ fps });
   }
 
+  /** Tick Hz and p95 frame bytes from the samples held. */
+  private derived(): Pick<PerfSnapshot, 'tickHz' | 'frameBytesP95'> {
+    const ts = this.tickTimestamps;
+    const span = ts.length >= 2 ? ts.at(-1)! - ts[0] : 0;
+    const hz = span > 0 ? ((ts.length - 1) * 1000) / span : 0;
+    const sorted = [...this.frameByteSamples].sort((a, b) => a - b);
+    const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
+    return { tickHz: Math.round(hz * 10) / 10, frameBytesP95: sorted[idx] ?? 0 };
+  }
+
+  /**
+   * Both reporters run on every message. With the overlay closed (no
+   * listener) they only record; the sort and the new snapshot wait for a read.
+   */
+  private sampled(): void {
+    if (this.listeners.size) this.set(this.derived());
+    else this.stale = true;
+  }
+
   /** Called on every StateUpdate; tracks observed tick Hz from arrival time. */
   reportTick(nowMs: number): void {
     this.tickTimestamps.push(nowMs);
@@ -76,10 +101,7 @@ class PerfMetrics {
     while (this.tickTimestamps.length && this.tickTimestamps[0] < cutoff) {
       this.tickTimestamps.shift();
     }
-    if (this.tickTimestamps.length < 2) return;
-    const span = this.tickTimestamps.at(-1)! - this.tickTimestamps[0];
-    const hz = span > 0 ? ((this.tickTimestamps.length - 1) * 1000) / span : 0;
-    this.set({ tickHz: Math.round(hz * 10) / 10 });
+    this.sampled();
   }
 
   /** Called on every raw inbound message; tracks p95 wire size. */
@@ -88,9 +110,7 @@ class PerfMetrics {
     if (this.frameByteSamples.length > BYTE_SAMPLE_LIMIT) {
       this.frameByteSamples.shift();
     }
-    const sorted = [...this.frameByteSamples].sort((a, b) => a - b);
-    const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
-    this.set({ frameBytesP95: sorted[idx] ?? 0 });
+    this.sampled();
   }
 
   /**
@@ -106,6 +126,9 @@ class PerfMetrics {
     if (!httpUrl) return;
 
     const poll = () => {
+      // Only while the overlay is open: hosted, this is a request a second
+      // per visitor to the simulator for numbers nobody is looking at.
+      if (!this.listeners.size) return;
       const url = httpUrl.replace(/\/+$/, '') + '/health';
       fetch(url)
         .then((res) => res.json())
@@ -129,6 +152,7 @@ class PerfMetrics {
   reset(): void {
     this.tickTimestamps = [];
     this.frameByteSamples = [];
+    this.stale = false;
     this.snap = EMPTY;
     for (const l of this.listeners) l();
   }
