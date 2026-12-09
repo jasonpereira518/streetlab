@@ -595,39 +595,9 @@ class Simulation:
                 return
             self.world.pending_steps -= 1
 
-        self._fire_due_hazards()
-        # Same `t` `_plan` evaluates below, and the controller is a pure
-        # function of it, so traffic, walkers and ego obey the identical phase.
-        signals = {s.id: s for s in self._signals.state(self.world.t)}
-        self._peds.step(
-            self._traffic, self.world.ego, signals, float(self.world.params["pedestrian_density"]), dt
-        )
-        self._traffic.step(
-            dt,
-            TrafficWorld(
-                ego=self._ego_ahead(),
-                ego_route=self.scene.ego_route,
-                t=self.world.t,
-                signals=signals,
-            ),
-        )
-
-        self._guard_world()
-        result = self._plan(dt)
-        self._check_trip_complete()
-        accel, steer = self._drive(result, dt)
-        before = self.world.ego
-        self.world.ego = self._model.step(
-            self.world.ego,
-            accel_mps2=accel,
-            steer_rad=steer,
-            dt=dt,
-            reverse=self.world.gear == "R",
-        )
-        if self.world.drive_mode in _DRIVER_STEERS:
-            self.world.ego = self._resolve_contact(before, self.world.ego)
-        self._guard_world()
-        self.world.odometer_m += abs(self.world.ego.speed_mps) * dt
+        self._world_step(dt)
+        result = self._ego_tick(dt)
+        self._actuate(result, dt)
 
         self.world.t += dt
         self.world.seq += 1
@@ -666,6 +636,53 @@ class Simulation:
         ):
             card.summarised = True
             self._emit_summary(complete=True)
+
+    # One tick is three stages, always in this order. The split is the seam
+    # between the world (`_world_step`, `_actuate`) and the driving engine
+    # (`_ego_tick`): the world moves everyone but the ego, the engine decides,
+    # and the world applies that decision to the ego's body.
+
+    def _world_step(self, dt: float) -> None:
+        """Hazards fire, then walkers and traffic move. The ego does not."""
+        self._fire_due_hazards()
+        # Same `t` `_plan` evaluates below, and the controller is a pure
+        # function of it, so traffic, walkers and ego obey the identical phase.
+        signals = {s.id: s for s in self._signals.state(self.world.t)}
+        self._peds.step(
+            self._traffic, self.world.ego, signals, float(self.world.params["pedestrian_density"]), dt
+        )
+        self._traffic.step(
+            dt,
+            TrafficWorld(
+                ego=self._ego_ahead(),
+                ego_route=self.scene.ego_route,
+                t=self.world.t,
+                signals=signals,
+            ),
+        )
+
+    def _ego_tick(self, dt: float) -> PlanResult:
+        """The driving engine's decision for this tick."""
+        self._guard_world()
+        result = self._plan(dt)
+        self._check_trip_complete()
+        return result
+
+    def _actuate(self, result: PlanResult, dt: float) -> None:
+        """Apply the decision (blended with the driver's by mode) to the ego's body."""
+        accel, steer = self._drive(result, dt)
+        before = self.world.ego
+        self.world.ego = self._model.step(
+            self.world.ego,
+            accel_mps2=accel,
+            steer_rad=steer,
+            dt=dt,
+            reverse=self.world.gear == "R",
+        )
+        if self.world.drive_mode in _DRIVER_STEERS:
+            self.world.ego = self._resolve_contact(before, self.world.ego)
+        self._guard_world()
+        self.world.odometer_m += abs(self.world.ego.speed_mps) * dt
 
     def _drive(self, result: PlanResult, dt: float) -> tuple[float, float]:
         """This tick's (accel, steer): the planner's, the driver's, or a blend, by mode.

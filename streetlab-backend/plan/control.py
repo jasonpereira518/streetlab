@@ -19,6 +19,7 @@ from typing import Mapping, Protocol, Sequence, runtime_checkable
 
 from plan.behavior import COMFORT_DECEL_MPS2, SPEED_GAIN, TRACKER_LAG_S, BehaviorFSM
 from plan.hazard import NO_REACTION, Reaction, ThreatAssessor
+from plan.manual import MAX_STEER_RATE_RAD_S
 from schema import Detection, Plan, SignalState, TurnSignal
 from sim.route import ControlPoint, Lane, LaneSet, Route
 from sim.vehicle import VehicleState
@@ -84,15 +85,6 @@ _SIGNAL_LOOKAHEAD_S = 4.0
 _SIGNAL_LOOKAHEAD_MIN_M = 30.0
 _SIGNAL_STEP_M = 2.0
 
-#: Bound on how fast the commanded steering angle may move. `BicycleModel`
-#: applies steer instantaneously (`sim/vehicle.py:63`), so without this a lane
-#: change reads as a snap of the wheel. Set above the peak the unmodified
-#: tracker already uses on a real lap: measured 0.728 rad/s peak |dsteer/dt|
-#: over a full Nob Hill lap (junction stops, creeps and re-accelerations
-#: included -- `tests/test_junctions.py`'s `_osm_sim`, 6000 ticks at 60 Hz).
-#: 1.2 rad/s clears that by ~65 %, comfortably above without re-tuning lane
-#: holding -- this bounds a manoeuvre transient, it does not re-tune it.
-MAX_STEER_RATE_RAD_S = 1.2
 
 
 @dataclass(frozen=True, slots=True)
