@@ -37,6 +37,11 @@ from sim.agents import (
     TrafficModel,
     lateral_unit,
 )
+from sim.route import EGO_LANE_ID, Route
+from sim.vehicle import BicycleModel, VehicleState
+
+if TYPE_CHECKING:  # pragma: no cover - import cycle, `sim.loop` imports this
+    from sim.loop import Simulation
 
 
 #: The rule-based ego's stopping model, copied from `plan.hazard` (not imported,
@@ -57,11 +62,7 @@ def stopping_distance(speed_mps: float) -> float:
     return (v * v - _EGO_SATURATION_MPS**2) / (2.0 * _EGO_MAX_DECEL_MPS2) + (
         _EGO_SATURATION_MPS - _EGO_STOPPED_MPS
     ) / _EGO_SPEED_GAIN
-from sim.route import EGO_LANE_ID, Route
-from sim.vehicle import BicycleModel, VehicleState
 
-if TYPE_CHECKING:  # pragma: no cover - import cycle, `sim.loop` imports this
-    from sim.loop import Simulation
 
 #: A cut-in is defined in TIME, not metres, and that is what makes it a hazard
 #: at all rather than a hazard at one particular speed.

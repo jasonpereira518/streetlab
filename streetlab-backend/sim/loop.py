@@ -596,8 +596,8 @@ class Simulation:
             self.world.pending_steps -= 1
 
         self._world_step(dt)
-        result = self._ego_tick(dt)
-        self._actuate(result, dt)
+        accel, steer = self._ego_tick(dt)
+        self._actuate(accel, steer, dt)
 
         self.world.t += dt
         self.world.seq += 1
@@ -639,13 +639,14 @@ class Simulation:
 
     # One tick is three stages, always in this order. The split is the seam
     # between the world (`_world_step`, `_actuate`) and the driving engine
-    # (`_ego_tick`): the world moves everyone but the ego, the engine decides,
-    # and the world applies that decision to the ego's body.
+    # (`_ego_tick`): the world moves everyone but the ego, the engine decides
+    # the final command (mode blending and driver-assist safety included), and
+    # the world applies that command to the ego's body.
 
     def _world_step(self, dt: float) -> None:
         """Hazards fire, then walkers and traffic move. The ego does not."""
         self._fire_due_hazards()
-        # Same `t` `_plan` evaluates below, and the controller is a pure
+        # Same `t` the `_plan` call in `_ego_tick` evaluates, and the controller is a pure
         # function of it, so traffic, walkers and ego obey the identical phase.
         signals = {s.id: s for s in self._signals.state(self.world.t)}
         self._peds.step(
@@ -661,16 +662,15 @@ class Simulation:
             ),
         )
 
-    def _ego_tick(self, dt: float) -> PlanResult:
-        """The driving engine's decision for this tick."""
+    def _ego_tick(self, dt: float) -> tuple[float, float]:
+        """This tick's final (accel, steer): the engine's plan blended with the driver's by mode."""
         self._guard_world()
         result = self._plan(dt)
         self._check_trip_complete()
-        return result
+        return self._drive(result, dt)
 
-    def _actuate(self, result: PlanResult, dt: float) -> None:
-        """Apply the decision (blended with the driver's by mode) to the ego's body."""
-        accel, steer = self._drive(result, dt)
+    def _actuate(self, accel: float, steer: float, dt: float) -> None:
+        """Apply the final command to the ego's body."""
         before = self.world.ego
         self.world.ego = self._model.step(
             self.world.ego,
