@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, Sequence
 
 from perception.service import MAX_RANGE_M
-from plan.behavior import COMFORT_DECEL_MPS2, stop_ceiling
+from plan.behavior import COMFORT_DECEL_MPS2, MOVING_MPS, stop_ceiling
 from plan.ttc import HAZARD_TTC_S
 from schema import Detection, Maneuver
 from sim.route import Route
@@ -206,6 +206,39 @@ def _crossing_station(
     return s_c, (px - cx) * math.cos(h) + (py - cy) * math.sin(h)
 
 
+#: Opposing: more than 120 degrees off the ego's heading.
+_OPPOSING_COS = -0.5
+_APPROACH_STEP_S = 0.25
+
+
+def _closest_approach_station(det: Detection, route: Route, ego_heading: float) -> float | None:
+    """For a mover coming the other way, the route arc length where its
+    straight-line path over `_CROSSING_HORIZON_S` comes closest to the route,
+    or None for anything else.
+
+    Why: projected to its NEAREST route point, a car driving straight past on
+    the far side of a right turn lands on the curve, where the route's tangent
+    is turned toward it; in that frame it seemed to move sideways into the
+    strip and AEB fired with nothing in the path. Where its path runs closest
+    to the route, the tangent is the one it actually passes along.
+    """
+    # ponytail: straight-line extrapolation; a mover turning across the path is
+    # the crossing-station path's job (`_crossing_station`).
+    vx, vy = det.velocity
+    speed = math.hypot(vx, vy)
+    if speed < MOVING_MPS or math.cos(math.atan2(vy, vx) - ego_heading) > _OPPOSING_COS:
+        return None
+    best_s, best_off = None, math.inf
+    for i in range(int(_CROSSING_HORIZON_S / _APPROACH_STEP_S) + 1):
+        t = i * _APPROACH_STEP_S
+        p = (det.pose.x + vx * t, det.pose.y + vy * t)
+        s = route.project(p)
+        off = abs(route.lateral_offset(p, s))
+        if off < best_off:
+            best_s, best_off = s, off
+    return best_s
+
+
 def strip_window(
     det: Detection,
     ego: VehicleState,
@@ -236,6 +269,10 @@ def strip_window(
     crossing = _crossing_station(det, route, ego_s, ego.heading)
     if crossing is not None:
         ds, along_off = crossing
+    else:
+        closest = _closest_approach_station(det, route, ego.heading)
+        if closest is not None:
+            ds = closest
     centre_gap = route.signed_gap(ego_s, ds) + along_off
     if centre_gap <= 0.0:
         return None

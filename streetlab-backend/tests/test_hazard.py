@@ -640,3 +640,33 @@ def test_a_car_going_round_the_same_corner_is_not_cross_traffic():
     beside = det(57.0, 3.5, vx=9.0, vy=-5.0, heading=-0.5)
     w = strip_window(beside, ego, turn, 40.0)
     assert w is None or conflict_time(w) is None
+
+
+# -- oncoming movers on a turning route ------------------------------------- #
+
+# East along y=0 to x=40, a 10 m-radius right turn, then south along x=50.
+_RIGHT_TURN = Route(
+    [(0.0, 0.0)]
+    + [(40.0 + 10.0 * math.sin(a), -10.0 + 10.0 * math.cos(a)) for a in (i * math.pi / 32 for i in range(17))]
+    + [(50.0, -100.0)],
+    closed=False,
+)
+
+
+def test_an_oncoming_car_going_straight_past_a_right_turn_never_enters_the_strip():
+    """Projected to its nearest route point -- on the curve, where the tangent
+    is turned toward it -- a car driving straight past on the far side looked
+    like it was moving sideways into the ego's path, and AEB fired."""
+    ego = VehicleState(x=20.0, y=0.0, heading=0.0, speed_mps=8.0)
+    oncoming = det(70.0, 3.5, vx=-10.0, heading=math.pi)
+    w = strip_window(oncoming, ego, _RIGHT_TURN, _RIGHT_TURN.project((20.0, 0.0)))
+    assert w is None or conflict_time(w) is None
+
+
+def test_an_oncoming_car_swerving_into_the_ego_lane_still_conflicts():
+    road = Route([(0.0, 0.0), (200.0, 0.0)], closed=False)
+    ego = VehicleState(x=0.0, y=0.0, heading=0.0, speed_mps=10.0)
+    h = math.pi + 0.15
+    swerving = det(40.0, 3.5, vx=10.0 * math.cos(h), vy=10.0 * math.sin(h), heading=h)
+    w = strip_window(swerving, ego, road, 0.0)
+    assert w is not None and conflict_time(w) is not None
