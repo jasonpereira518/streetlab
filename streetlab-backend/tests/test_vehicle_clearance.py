@@ -306,3 +306,22 @@ def test_receiving_approaches_are_set_back_where_the_loop_bus_turns(scenario_id,
     assert all(h.stop_bar_extra_m == 0.0 for h in plain_heads)
     # The ego's own lines do not move: its approaches are never the receiving one.
     assert [cp.s for cp in bus.control_points] == [cp.s for cp in same.control_points]
+
+
+@pytest.mark.slow
+def test_the_loop_bus_does_not_wait_for_good_at_a_busy_all_way_stop():
+    """Dense boulevard, seed 7: the bus reached its line at (-80, -80) at t~18
+    and never left it. Its tail check read every car waiting
+    at the junction's other lines as about to drive through its sweep, as if
+    no stop line held them; then it gave way to a walker that was itself
+    stopped for the bus. Fixed, it waits its turn and is round by t~48
+    (driving-fixes, 2026-12-09)."""
+    from evaluation.driving_metrics import dense_sim
+
+    sim = dense_sim("grid_boulevard", None, 7)
+    bus = next(a for a in sim._traffic.agents if a.id == "veh_04")
+    turned = False
+    while sim.world.t < 60.0 and not turned:
+        sim.step()
+        turned = bus.state.y > -70.0  # right turn, north up x = -78.2
+    assert turned, f"bus still at ({bus.state.x:.1f}, {bus.state.y:.1f})"

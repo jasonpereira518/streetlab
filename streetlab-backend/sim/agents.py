@@ -646,6 +646,9 @@ _TURN_LEAD_M = 6.0
 
 #: Below this a held vehicle counts as stopped rather than driving slowly.
 _STANDSTILL_MPS = 0.5
+#: How far short of a body a walker that has stopped for it stands: IDM's
+#: minimum gap, and a little for its creep.
+_HELD_PAD_M = 0.5
 
 #: How fast an agent slides sideways into a lane it has just entered, m/s.
 #: 1.2 m/s puts a 3.6 m traverse at 3.0 s, which is an unhurried real-world
@@ -901,9 +904,19 @@ class IdmTraffic(ScriptedTraffic):
                 body = np.array(_box(st.x, st.y, st.heading, other.size.length, other.size.width))
                 if _box_separation(boxes, body).min() < _TAIL_MARGIN_M:
                     return False
+                # No further than its own stop line's wall: a car waiting at
+                # another line of the junction is not about to drive through,
+                # and reading it so held a bus at an all-way stop for good
+                # (dense boulevard, seed 7).
                 ahead = [
                     other.route.point_at(
-                        other.s + min(st.speed_mps * k + 0.5 * _IDM_MAX_ACCEL * k * k, max(st.speed_mps, other.target_speed_mps) * k) + d
+                        other.s
+                        + min(
+                            st.speed_mps * k + 0.5 * _IDM_MAX_ACCEL * k * k,
+                            max(st.speed_mps, other.target_speed_mps) * k,
+                            other.control_gap_m,
+                        )
+                        + d
                     )
                     for k in [0.5 * j for j in range(1, int(2 * _TAIL_CLEAR_S) + 1)]
                     for d in (0.0, other.size.length / 2)
@@ -1826,6 +1839,15 @@ class IdmTraffic(ScriptedTraffic):
         for who, state, length in rivals:
             rn = self._next_pass.get("ego" if who == "ego" else id(who))
             if rn is None or rn[0].key != p.key:
+                continue
+            if (
+                agent.cls != "pedestrian"
+                and getattr(who, "cls", None) == "pedestrian"
+                and _intrusion_gap(who, agent.state, agent.size) <= _IDM_MIN_GAP_M + _HELD_PAD_M
+            ):
+                # A walker stopped for this body (the walker body rule) waits
+                # for it to go: giving way to it too held a bus and the walker
+                # at a crossing for good (dense boulevard, seed 7).
                 continue
             c = math.cos(state.heading - h)
             r_entry, r_eta = rn[1], rn[2]
