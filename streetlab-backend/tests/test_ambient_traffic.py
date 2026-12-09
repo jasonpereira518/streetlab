@@ -331,3 +331,24 @@ def test_a_car_at_an_all_way_stop_holds_its_line_and_its_turn_while_the_exit_is_
     assert front.id in traffic._waiting
     traffic._agents.remove(blocker)
     assert traffic._may_take_box(front, target, world)
+
+
+def test_a_walker_standing_in_the_junction_does_not_hold_an_all_way_stop():
+    """Dense grid scenes (2026-12-09): a walker halted at a crossing, standing
+    inside the junction disc, counted as a vehicle in the box. No car at any
+    line got the box, the car whose nose the walker was waiting on never
+    moved, and the ego stood 205 s. The box is for vehicles."""
+    import dataclasses
+
+    from sim.agents import TrafficWorld
+    from sim.vehicle import VehicleState
+
+    built, traffic, lane, target, front = _arterial_stop()
+    stand = traffic._spawn_ambient(lane.route, target.s + 30.0, speed=0.0)
+    stand.cls = "pedestrian"
+    stand.parked = True
+    stand.state = dataclasses.replace(stand.state, x=-80.0 - 4.0, y=-80.0 + 4.0, speed_mps=0.0)
+    world = TrafficWorld(
+        ego=VehicleState(x=200.0, y=200.0, heading=0.0, speed_mps=0.0), ego_route=built.ego_route, t=10.0
+    )
+    assert traffic._may_take_box(front, target, world)

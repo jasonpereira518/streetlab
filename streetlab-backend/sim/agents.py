@@ -1591,9 +1591,13 @@ class IdmTraffic(ScriptedTraffic):
         centre = target.position
         key = _junction_key(centre)
         r_box = self._box_r.get(key, math.dist(centre, agent.route.point_at(target.s)) - 0.5)
+        # Vehicles only: a walker halted at a crossing inside the disc held
+        # every line of the junction, for good (dense grid scenes, 205 s).
         inside = [
             o for o in self._agents
-            if o is not agent and math.dist(centre, (o.state.x, o.state.y)) < r_box
+            if o is not agent
+            and o.cls != "pedestrian"
+            and math.dist(centre, (o.state.x, o.state.y)) < r_box
         ]
         ego = (world.ego.x, world.ego.y)
         holder = self._box_holder.get(key)
