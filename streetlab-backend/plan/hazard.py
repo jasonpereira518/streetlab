@@ -211,16 +211,21 @@ _OPPOSING_COS = -0.5
 _APPROACH_STEP_S = 0.25
 
 
-def _closest_approach_station(det: Detection, route: Route, ego_heading: float) -> float | None:
-    """For a mover coming the other way, the route arc length where its
-    straight-line path over `_CROSSING_HORIZON_S` comes closest to the route,
-    or None for anything else.
+def _closest_approach_station(
+    det: Detection, route: Route, ego_heading: float, centre_m: float = 0.0
+) -> tuple[float, float] | None:
+    """For a mover coming the other way, `(s, offset)`: the route arc length
+    where its straight-line path over `_CROSSING_HORIZON_S` comes closest to
+    the strip's centre line, and how far off it is there; None for anything
+    else.
 
     Why: projected to its NEAREST route point, a car driving straight past on
     the far side of a right turn lands on the curve, where the route's tangent
     is turned toward it; in that frame it seemed to move sideways into the
     strip and AEB fired with nothing in the path. Where its path runs closest
-    to the route, the tangent is the one it actually passes along.
+    to the route, the tangent is the one it actually passes along. And a path
+    whose closest point stays outside the strip never enters it, whatever a
+    turned tangent makes of its velocity (dense grid-loop, 2026-12-09).
     """
     # ponytail: straight-line extrapolation; a mover turning across the path is
     # the crossing-station path's job (`_crossing_station`).
@@ -233,10 +238,10 @@ def _closest_approach_station(det: Detection, route: Route, ego_heading: float) 
         t = i * _APPROACH_STEP_S
         p = (det.pose.x + vx * t, det.pose.y + vy * t)
         s = route.project(p)
-        off = abs(route.lateral_offset(p, s))
+        off = abs(route.lateral_offset(p, s) - centre_m)
         if off < best_off:
             best_s, best_off = s, off
-    return best_s
+    return best_s, best_off
 
 
 def strip_window(
@@ -267,12 +272,13 @@ def strip_window(
     ds = route.project((det.pose.x, det.pose.y))
     along_off = 0.0
     crossing = _crossing_station(det, route, ego_s, ego.heading)
+    closest = None
     if crossing is not None:
         ds, along_off = crossing
     else:
-        closest = _closest_approach_station(det, route, ego.heading)
+        closest = _closest_approach_station(det, route, ego.heading, centre_m)
         if closest is not None:
-            ds = closest
+            ds = closest[0]
     centre_gap = route.signed_gap(ego_s, ds) + along_off
     if centre_gap <= 0.0:
         return None
@@ -293,6 +299,8 @@ def strip_window(
     half_lat = s_ * det.size.length / 2 + c * det.size.width / 2
 
     strip_half = EGO_WIDTH_M / 2 + strip_buffer_m(det.cls) + half_lat
+    if closest is not None and closest[1] >= strip_half:
+        return None  # oncoming, and its path never comes within the strip
     t_in, t_out = _interval_inside(offset, lateral_speed, strip_half)
     if t_out < 0.0:
         return None  # already crossed, or never crosses

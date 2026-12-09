@@ -670,3 +670,22 @@ def test_an_oncoming_car_swerving_into_the_ego_lane_still_conflicts():
     swerving = det(40.0, 3.5, vx=10.0 * math.cos(h), vy=10.0 * math.sin(h), heading=h)
     w = strip_window(swerving, ego, road, 0.0)
     assert w is not None and conflict_time(w) is not None
+
+
+@pytest.mark.parametrize("ego_speed", [0.0, 8.0])
+def test_an_oncoming_truck_passing_the_corner_never_conflicts_wherever_it_is(ego_speed):
+    """Dense grid-loop (2026-12-09): with the ego at rest 15 m short of a
+    right-turn corner, a truck in the opposing lane passing the corner fired
+    AEB. Its closest-approach station landed on the start of the arc, where
+    the turned tangent gave its straight path a sideways speed into the strip.
+    Swept along its whole pass, not at one point."""
+    ego = VehicleState(x=25.0, y=0.0, heading=0.0, speed_mps=ego_speed)
+    ego_s = _RIGHT_TURN.project((25.0, 0.0))
+    hits = []
+    for i in range(41):
+        x = 30.0 + i * 0.75
+        truck = det(x, 3.6, vx=-5.5, heading=math.pi, cls="truck", length=8.0, width=2.5)
+        w = strip_window(truck, ego, _RIGHT_TURN, ego_s)
+        if w is not None and conflict_time(w) is not None:
+            hits.append(round(x, 2))
+    assert hits == []
