@@ -136,6 +136,10 @@ class Run:
     route_closed: bool = True
     #: Hazards injected during the run: (sim time, kind).
     hazards: tuple[tuple[float, str], ...] = ()
+    #: The class of the detection `reaction_source` names on each frame, "" if none.
+    reaction_cls: np.ndarray = field(default_factory=lambda: np.empty(0, dtype="<U16"))
+    #: Every agent's speed on each frame, by id.
+    agent_speed: tuple[dict[str, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +371,86 @@ def aeb_activations(run: Run) -> int:
     return _episodes(run.maneuver == "emergency_brake") if len(run.maneuver) else 0
 
 
+def longest_true_run(mask: np.ndarray, dt: float) -> tuple[float, int]:
+    """(seconds, start index) of the longest contiguous True stretch; (0.0, -1) if none."""
+    best, best_at, at = 0, -1, -1
+    for i, v in enumerate(np.asarray(mask, dtype=bool)):
+        if v and at < 0:
+            at = i
+        if not v:
+            at = -1
+        elif i - at + 1 > best:
+            best, best_at = i - at + 1, at
+    return best * dt, best_at
+
+
+@dataclass(frozen=True)
+class AebEpisode:
+    """One contiguous `emergency_brake` stretch, attributed from its first frame."""
+
+    t: float
+    duration_s: float
+    source_id: str
+    cls: str
+
+
+def aeb_episodes(run: Run) -> list[AebEpisode]:
+    """Every AEB episode, with what it was for."""
+    if not len(run.maneuver):
+        return []
+    on = run.maneuver == "emergency_brake"
+    out: list[AebEpisode] = []
+    i = 0
+    while i < len(on):
+        if not on[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(on) and on[j]:
+            j += 1
+        cls = str(run.reaction_cls[i]) if len(run.reaction_cls) else ""
+        out.append(AebEpisode(float(run.t[i]), (j - i) * run.dt, str(run.reaction_source[i]), cls))
+        i = j
+    return out
+
+
+def longest_standstill(run: Run) -> tuple[float, float]:
+    """(seconds, start time) of the ego's longest stretch below 0.1 m/s."""
+    duration, at = longest_true_run(run.speed < 0.1, run.dt)
+    return duration, float(run.t[at]) if at >= 0 else 0.0
+
+
+def controlled_boxes(sim: Simulation) -> list[tuple[tuple[float, float], float]]:
+    """(centre, radius) of every junction a stop sign or a signal governs."""
+    points = list(sim.scene.control_points) + [
+        cp for lane in sim.scene.ambient_lanes for cp in lane.control_points
+    ]
+    lines = [cp.position for cp in points if cp.kind in ("stop_sign", "signal")]
+    return [
+        (j.centre, j.radius_m)
+        for j in sim._traffic._junctions
+        if any(math.dist(j.centre, p) <= 2.0 for p in lines)
+    ]
+
+
+def traffic_box_stall_s(run: Run, boxes: Sequence[tuple[tuple[float, float], float]]) -> float:
+    """Longest time any one agent stood (below `MOVING_MPS`) inside a box."""
+    from plan.behavior import MOVING_MPS
+
+    still: dict[str, float] = {}
+    worst = 0.0
+    for frame, speeds in zip(run.agent_boxes, run.agent_speed):
+        now: dict[str, float] = {}
+        for a in frame:
+            if speeds.get(a.id, math.inf) < MOVING_MPS and any(
+                math.dist((a.x, a.y), c) < r for c, r in boxes
+            ):
+                now[a.id] = still.get(a.id, 0.0) + run.dt
+                worst = max(worst, now[a.id])
+        still = now
+    return worst
+
+
 def hazard_reactions(run: Run) -> dict[str, dict[str, int]]:
     """Per hazard kind, how many injections the ego reacted to within `REACTION_WINDOW_S`.
 
@@ -444,6 +528,8 @@ def record(
     ego_x, ego_y, ego_h = np.empty(n), np.empty(n), np.empty(n)
     maneuver = np.empty(n, dtype="<U16")
     reaction = np.empty(n, dtype="<U32")
+    reaction_cls = np.empty(n, dtype="<U16")
+    speeds: list[dict[str, float]] = []
     obs_age = np.full(n, np.nan)
     degraded = np.zeros(n, dtype=bool)
     route_s = np.empty(n)
@@ -471,6 +557,9 @@ def record(
         plan = sim.world.plan_result.plan if sim.world.plan_result else None
         maneuver[i] = plan.maneuver if plan else ""
         reaction[i] = (plan.reaction_source_id or "") if plan else ""
+        reaction_cls[i] = next(
+            (d.cls for d in sim.world.detections if reaction[i] and d.id == reaction[i]), ""
+        )
         # Ground truth is read at planning time; an ML feed is as old as its frame.
         if sim.perception_mode == "ground-truth":
             obs_age[i] = 0.0
@@ -486,6 +575,7 @@ def record(
                 for a in sim._traffic.agents
             )
         )
+        speeds.append({a.id: a.state.speed_mps for a in sim._traffic.agents})
         if fsm.target_id in stops_at:
             line_gap[i] = route.signed_gap(ego_s, stops_at[fsm.target_id])
 
@@ -531,6 +621,8 @@ def record(
         route_len=route.length_m,
         route_closed=route.closed,
         hazards=tuple(injected),
+        reaction_cls=reaction_cls,
+        agent_speed=tuple(speeds),
     )
 
 
@@ -577,6 +669,19 @@ def make_sim(key: str, nob_hill_scene, *, seed: int | None = None, **sim_kwargs)
         sim.adopt_scene(nob_hill_scene)
     elif key in ("grid_slow", "overtake"):
         sim.apply_dict({"id": "s", "cmd": "set_param", "key": "traffic_speed_scale", "value": 0.45})
+    return sim
+
+
+def dense_sim(key: str, nob_hill_scene, seed: int) -> Simulation:
+    """`grid_loop`, `grid_boulevard` or `nobhill` at the app's own densities:
+    traffic 12 per lane-km, pedestrians 2 per crossing per minute
+    (`src/store/simStore.ts`). The suite's standard runs leave both at 0."""
+    scenario = {"grid_loop": "grid-loop", "grid_boulevard": "grid-boulevard", "nobhill": "grid-loop"}[key]
+    sim = Simulation(SyntheticGrid(), scenario, seed=seed)
+    if key == "nobhill":
+        sim.adopt_scene(nob_hill_scene)
+    sim.apply_dict({"id": "d1", "cmd": "set_param", "key": "traffic_density", "value": 12.0})
+    sim.apply_dict({"id": "d2", "cmd": "set_param", "key": "pedestrian_density", "value": 2.0})
     return sim
 
 
