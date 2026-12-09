@@ -309,3 +309,25 @@ def test_an_ego_waiting_at_another_line_still_goes_first():
     traffic._ego_waiting[_junction_key(target.position)] = 4.0
     world = TrafficWorld(ego=ego, ego_route=built.ego_route, t=10.0)
     assert not traffic._may_take_box(front, target, world)
+
+
+def test_a_car_at_an_all_way_stop_holds_its_line_and_its_turn_while_the_exit_is_full():
+    """Released into a box it cannot leave, a car stops inside it and blocks
+    the cross street -- the second form of the grid jam. It waits at its line,
+    keeping its place in the first-come order, until there is room."""
+    from sim.agents import TrafficWorld
+    from sim.vehicle import VehicleState
+
+    built, traffic, lane, target, front = _arterial_stop()
+    s_c = lane.route.project(target.position)
+    r = traffic._box_r.get((-80, -80), 6.0)
+    blocker = traffic._spawn_ambient(lane.route, s_c + r + 3.0, speed=0.0)
+    assert blocker is not None
+    blocker.parked = True
+    world = TrafficWorld(
+        ego=VehicleState(x=200.0, y=200.0, heading=0.0, speed_mps=0.0), ego_route=built.ego_route, t=10.0
+    )
+    assert not traffic._may_take_box(front, target, world)
+    assert front.id in traffic._waiting
+    traffic._agents.remove(blocker)
+    assert traffic._may_take_box(front, target, world)

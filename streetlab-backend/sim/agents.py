@@ -22,7 +22,15 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol, runtime_checkable
 
 from schema import SignalState, Size
-from plan.behavior import BOX_TIMEOUT_S, STOP_TIE_S, WAIT_MAX_M, WAIT_MIN_M, queued_behind
+from plan.behavior import (
+    BOX_TIMEOUT_S,
+    EXIT_MARGIN_M,
+    STOP_TIE_S,
+    WAIT_MAX_M,
+    WAIT_MIN_M,
+    exit_blocked,
+    queued_behind,
+)
 from sim.route import EGO_LANE_ID, AmbientLane, ControlPoint, Junction, Lane, LaneSet, Route
 from sim.vehicle import BicycleModel, VehicleState
 from sim.levels import Levels
@@ -1522,6 +1530,18 @@ class IdmTraffic(ScriptedTraffic):
         else:
             state = world.signals.get(target.id)
             must_stop = _signal_says_stop(state, gap, speed)
+            # A green into a full exit is a stop at the line, judged afresh
+            # each tick, until the car is over it: past that it is committed.
+            # The car's own reference, not its nose: a car stopped for the
+            # line already has its nose about on it, and a nose rule let it
+            # creep straight back out into the box (measured, staged).
+            if (
+                not must_stop
+                and _phase(state) == "green"
+                and 0.0 < gap <= speed**2 / (2 * _IDM_COMFORT_DECEL) + _STOP_ZONE_M
+                and not self._exit_has_room(agent, target, world)
+            ):
+                must_stop = True
         if must_stop:
             agent.control_gap_m = max(0.0, gap + _IDM_MIN_GAP_M - _STOP_SHORT_M)
 
@@ -1628,7 +1648,25 @@ class IdmTraffic(ScriptedTraffic):
                 dx, dy = px - agent.state.x, py - agent.state.y
                 if math.cos(h) * dy - math.sin(h) * dx < 0:  # on my right
                     return False
-        return True
+        # Its turn, but no room past the box: it holds at its line, keeping
+        # its place, rather than stopping inside and blocking the cross street.
+        return self._exit_has_room(agent, target, world)
+
+    def _exit_has_room(self, agent: Agent, target: ControlPoint, world: TrafficWorld) -> bool:
+        """Room on `agent`'s own route past the box at `target` for the whole
+        car plus `EXIT_MARGIN_M`: nothing at rest there, the ego included.
+        Read along the route, so a turner looks round its corner."""
+        centre = target.position
+        r = self._box_r.get(_junction_key(centre))
+        if r is None:
+            p = min(self._junctions, key=lambda j: math.dist(j.centre, centre), default=None)
+            near = p is not None and math.dist(p.centre, centre) <= p.radius_m + _CONTROL_REACH_M
+            r = p.radius_m if near else 6.0
+        reach = r + agent.size.length + EXIT_MARGIN_M
+        s_c = agent.route.project(centre)
+        others = [(o.state.x, o.state.y, o.state.speed_mps) for o in self._near(centre, reach + 10.0) if o is not agent]
+        others.append((world.ego.x, world.ego.y, world.ego.speed_mps))
+        return not exit_blocked(agent.route, s_c, s_c + reach, others)
 
     def _through(self, holder: tuple[Agent, float], centre, r_box: float) -> bool:
         """Whether the car that took a box has cleared it: past the centre and

@@ -291,3 +291,66 @@ def test_nob_hill_traffic_turns_right_only_from_the_kerb_lane(nob_hill_scene):
                 wrong.append((road.name, round(x), round(y)))
     assert turns > 20
     assert not wrong, wrong
+
+
+_LINE_S = 74.4  # 80 m to the centre, less the 4.6 m box and a metre
+
+
+def _signalled(route, blocker_route, blocker_s):
+    """One car on `route` at 40 m, 10 m/s, toward a green at `BOX`; a car
+    parked at `blocker_s` on `blocker_route`."""
+    traffic = IdmTraffic(
+        routes=[],
+        speed_limit_mps=11.0,
+        ambient=[AmbientLane(route, [ControlPoint(id="tl", kind="signal", s=_LINE_S, position=(0.0, 0.0))])]
+        + ([] if blocker_route is route else [AmbientLane(blocker_route, [])]),
+        junctions=[BOX],
+        ego_route=FAR_EGO.ego_route,
+    )
+    blocker = traffic._spawn_ambient(blocker_route, blocker_s, speed=0.0)
+    blocker.parked = True
+    car = traffic._spawn_ambient(route, 40.0, speed=10.0)
+    car.target_speed_mps = 10.0
+    return traffic, car
+
+
+def _front_s(car):
+    return car.s + car.size.length / 2
+
+
+def _red_stop_s(route):
+    """Where the same car comes to rest for a red at the same line."""
+    traffic, car = _signalled(route, Route([(300.0, 300.0), (400.0, 300.0)], closed=False), 10.0)
+    _run(traffic, _world(RED), 8.0)
+    return car.s
+
+
+def test_a_car_waits_at_a_green_while_its_exit_is_full():
+    """Released on a green into an exit it cannot clear, a car stopped in the
+    box and blocked the cross street. It holds at its line, as for a red."""
+    traffic, car = _signalled(EAST, EAST, 80.0 + 4.6 + 3.0)
+    _run(traffic, _world(GREEN), 12.0)
+    assert car.s <= _red_stop_s(EAST) + 0.5
+    assert car.state.speed_mps < 0.1
+
+
+# East, then a 6 m-radius right turn onto the southbound lane through `BOX`.
+_RIGHT_TURN = Route(
+    [(-80.0, -1.8)]
+    + [(-7.8 + 6.0 * math.sin(a), -7.8 + 6.0 * math.cos(a)) for a in (i * math.pi / 24 for i in range(13))]
+    + [(-1.8, -80.0)],
+    closed=False,
+)
+_SOUTH = Route([(-1.8, 80.0), (-1.8, -80.0)], closed=False)
+
+
+def test_a_right_turner_is_held_by_a_car_stopped_round_the_corner():
+    traffic, car = _signalled(_RIGHT_TURN, _SOUTH, 80.0 + 4.6 + 3.0)
+    _run(traffic, _world(GREEN), 8.0)
+    assert car.s <= _red_stop_s(_RIGHT_TURN) + 0.5
+
+
+def test_a_right_turner_is_not_held_by_a_car_stopped_straight_ahead():
+    traffic, car = _signalled(_RIGHT_TURN, EAST, 80.0 + 4.6 + 3.0)
+    _run(traffic, _world(GREEN), 8.0)
+    assert _front_s(car) > _LINE_S + 5.0
