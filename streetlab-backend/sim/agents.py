@@ -2385,6 +2385,15 @@ def _intrusion_gap(me: Agent, other: VehicleState, size: Size) -> float:
                 nearest = min(nearest, ahead)
             continue
         # Where the route is that far on, and how far off it the point lies.
+        # One step along the route's tangent first: level with a sharp corner
+        # (a walker's pavement turning 90 degrees) the point is beside the leg
+        # before it, and the next leg's tangent line put a car 2.4 m off the
+        # path in it (dense grid loop: the walkers waited on the ego for good).
+        qx, qy = me.route.point_at(me.s + ahead)
+        qh = me.route.heading_at(me.s + ahead)
+        ahead += (px - qx) * math.cos(qh) + (py - qy) * math.sin(qh)
+        if not half < ahead < _IDM_HORIZON_M:
+            continue
         qx, qy = me.route.point_at(me.s + ahead)
         qh = me.route.heading_at(me.s + ahead)
         if abs(-(px - qx) * math.sin(qh) + (py - qy) * math.cos(qh)) < corridor:
