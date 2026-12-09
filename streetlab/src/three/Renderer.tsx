@@ -575,7 +575,7 @@ function mount(
     ego.setSize(frame.ego.size);
     const egoGround = world ? world.groundFor(sample.pose.heading) : ground_;
     ego.setPose(sample.pose, egoGround);
-    ego.setAttitude(sample.steering_angle, sample.accel_mps2);
+    ego.setAttitude(sample.steering_angle, sample.accel_mps2, dt);
     // The attention stop keeps the hazards on until the driver takes over.
     egoLights.force(useSimStore.getState().attention.stage === 'stopping');
     lampSignal = egoLights.update(frame);

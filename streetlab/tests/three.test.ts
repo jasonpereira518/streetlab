@@ -744,13 +744,24 @@ describe('EgoVehicle', () => {
 
   it('pitches with acceleration and rolls out of a turn, gently', () => {
     const ego = new EgoVehicle(SIZE);
-    ego.setAttitude(0.4, 2);
+    for (let i = 0; i < 120; i++) ego.setAttitude(0.4, 2, 1 / 60);
     expect(ego.mesh.rotation.z).toBeGreaterThan(0); // nose up under throttle
     expect(ego.mesh.rotation.x).toBeGreaterThan(0); // roof leans right in a left turn
     expect(Math.abs(ego.mesh.rotation.z)).toBeLessThan(0.05);
     expect(Math.abs(ego.mesh.rotation.x)).toBeLessThan(0.05);
-    ego.setAttitude(0, -4);
+    for (let i = 0; i < 120; i++) ego.setAttitude(0, -4, 1 / 60);
     expect(ego.mesh.rotation.z).toBeLessThan(0); // nose dips under braking
+    ego.dispose();
+  });
+
+  it('eases the body into a new pitch instead of snapping on one frame', () => {
+    // The pedal law steps the accel at pull-away; set straight from it, the
+    // nose jumped on the same frame.
+    const ego = new EgoVehicle(SIZE);
+    ego.setAttitude(0, 0, 1 / 60); // first call snaps to rest
+    ego.setAttitude(0, 2, 1 / 60);
+    expect(ego.mesh.rotation.z).toBeGreaterThan(0);
+    expect(ego.mesh.rotation.z).toBeLessThan(0.25 * 0.024);
     ego.dispose();
   });
 
