@@ -1419,3 +1419,54 @@ def test_a_walker_on_the_crosswalk_still_stops_the_ego_at_a_junction(road):
     for _ in range(int(3.0 / DT)):
         d = fsm.step(ego_at(47.0, 0.0), road, 47.0, cps, {}, DT, detections=[walker])
     assert d.speed_ceiling_mps < CREEP_MPS
+
+
+# -- don't block the box (driving-fixes, Fix 2) ------------------------------ #
+
+_CENTRE = (59.0, 0.0)
+_STOP = [ControlPoint(id="ss", kind="stop_sign", s=50.0, position=_CENTRE)]
+_GREEN_LIGHT = [ControlPoint(id="tl", kind="signal", s=50.0, position=_CENTRE)]
+_GREEN = {"tl": SignalState(id="tl", phase="green", time_to_change_s=30.0)}
+
+
+def _exit_blocker(cls="car"):
+    """At rest on the ego's lane just past the box."""
+    return _waiting_car(68.0, 0.0, 0.0, det_id="blocker", cls=cls)
+
+
+def test_the_ego_holds_its_stop_line_while_the_exit_is_full(road):
+    fsm = BehaviorFSM()
+    for _ in range(int(3.0 / DT)):
+        d = fsm.step(ego_at(47.0, 0.0), road, 47.0, _STOP, {}, DT, detections=[_exit_blocker()])
+        assert d.state is BehaviorState.STOP
+    d = fsm.step(ego_at(47.0, 0.0), road, 47.0, _STOP, {}, DT, detections=[])
+    assert d.state is BehaviorState.CREEP
+
+
+def test_the_ego_waits_at_a_green_it_is_stopped_at_while_the_exit_is_full(road):
+    fsm = BehaviorFSM()
+    for _ in range(int(1.0 / DT)):
+        d = fsm.step(ego_at(47.0, 0.0), road, 47.0, _GREEN_LIGHT, _GREEN, DT, detections=[_exit_blocker()])
+    assert d.state is BehaviorState.STOP
+
+
+def test_a_slow_ego_at_a_green_line_stops_for_a_full_exit(road):
+    d = BehaviorFSM().step(ego_at(47.5, 1.5), road, 47.5, _GREEN_LIGHT, _GREEN, DT, detections=[_exit_blocker()])
+    assert d.state is BehaviorState.APPROACH
+
+
+def test_a_rolling_ego_keeps_its_green_latch(road):
+    """Jason's scope: an ego already rolling through a green at speed keeps
+    today's green/yellow latching; stopping a moving car short of a green is
+    its own risk."""
+    d = BehaviorFSM().step(ego_at(30.0, 10.0), road, 30.0, _GREEN_LIGHT, _GREEN, DT, detections=[_exit_blocker()])
+    assert d.state is BehaviorState.CRUISE
+
+
+def test_a_walker_in_the_exit_lane_does_not_hold_the_ego(road):
+    fsm = BehaviorFSM()
+    for _ in range(int(3.0 / DT)):
+        d = fsm.step(ego_at(47.0, 0.0), road, 47.0, _STOP, {}, DT, detections=[_exit_blocker("pedestrian")])
+        if d.state is BehaviorState.CREEP:
+            break
+    assert d.state is BehaviorState.CREEP

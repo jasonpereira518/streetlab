@@ -362,3 +362,36 @@ def test_the_live_loop_stops_within_the_modelled_distance(speed):
     expected = stopping_distance(speed)
     assert distance <= expected + 1e-6, f"stopped in {distance:.2f} m, longer than modelled {expected:.2f} m"
     assert distance >= expected * 0.97, f"model is {expected / distance:.2f}x the measured {distance:.2f} m"
+
+
+def test_the_ego_gets_past_a_stalled_car_just_beyond_a_junction():
+    """The box rule holds the ego at its line while its exit is full. A
+    broken-down car (`stalled_vehicle`, which clears after `STALLED_LIFE_S`)
+    parked just past the box fills it: the ego must still get past that spot,
+    untouched, once the car clears -- no new deadlock from holding the line.
+
+    Measured 2026-12-09, before the box rule: a stalled car that NEVER clears,
+    parked just round a corner, held the ego for good, 8 m short of its line.
+    Every grid-loop junction is a corner, so there is no straight exit to
+    stage on; that pre-existing limit is reported, not fixed, here."""
+    from sim.events import _place
+
+    sim = Simulation(SyntheticGrid(), "grid-loop", seed=1)
+    route = sim.scene.ego_route
+    stop = next(cp for cp in sim.scene.control_points if cp.kind == "stop_sign")
+    while not 60.0 < route.signed_gap(route.project((sim.world.ego.x, sim.world.ego.y)), stop.s) < 90.0:
+        sim.step()
+    assert sim.apply_dict({"id": "h", "cmd": "inject_hazard", "kind": "stalled_vehicle"}).ok
+    stalled = next(a for a in sim._traffic.agents if a.id.startswith(HAZARD_ID_PREFIX))
+    _place(stalled, route, route.project(stop.position) + 6.3 + 3.0)
+    spot = stalled.s
+    closest = math.inf
+    for _ in range(int(75.0 / DT)):
+        sim.step()
+        if stalled in sim._traffic.agents:
+            closest = min(closest, separation(sim.world.ego, EGO_SIZE, stalled.state, stalled.size))
+        ego_s = route.project((sim.world.ego.x, sim.world.ego.y))
+        if route.signed_gap(spot, ego_s) > 5.0:
+            break
+    assert route.signed_gap(spot, ego_s) > 5.0, "never got past the stalled car's spot"
+    assert closest > 0.0

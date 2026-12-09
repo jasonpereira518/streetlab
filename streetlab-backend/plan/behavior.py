@@ -715,7 +715,13 @@ class BehaviorFSM:
         if distance <= STOP_ZONE_M and ego.speed_mps <= STOPPED_MPS:
             self.state = BehaviorState.STOP
             self.dwell_s += dt
-            if not yield_left and self._may_proceed(target, signals, ego, detections, distance=distance):
+            # `_may_proceed` first, so its clocks run and the ego keeps its
+            # turn while it waits for room past the box.
+            if (
+                not yield_left
+                and self._may_proceed(target, signals, ego, detections, distance=distance)
+                and self._exit_has_room(ego, route, target, detections)
+            ):
                 self.state = BehaviorState.CREEP
                 return BehaviorDecision(BehaviorState.CREEP, CREEP_MPS, "yield", target)
             maneuver = "arrived" if target.kind == "arrival" else "stop"
@@ -730,6 +736,21 @@ class BehaviorFSM:
             self.state = BehaviorState.APPROACH
             ceiling = math.hypot(YIELD_APPROACH_MPS, stop_ceiling(distance, ego.speed_mps))
             return BehaviorDecision(BehaviorState.APPROACH, ceiling, "yield", target)
+
+        if (
+            target.kind == "signal"
+            and 0.0 < distance <= STOP_ZONE_M
+            and ego.speed_mps < CREEP_MPS
+            and not self._exit_has_room(ego, route, target, detections)
+        ):
+            # Crawling up to a green behind a slow lead, into an exit that is
+            # full: stop at the line rather than in the box. A car rolling
+            # through at speed keeps the latching below (Jason's scope,
+            # 2026-12-04): stopping a moving car short of a green is its own risk.
+            self.state = BehaviorState.APPROACH
+            return BehaviorDecision(
+                BehaviorState.APPROACH, self._stop_ceiling(target, distance, ego.speed_mps), "stop", target
+            )
 
         if not yield_left and not self._must_stop(target, signals, distance, ego):
             # Rolling through. Latched only once the car is past the point of
@@ -788,6 +809,20 @@ class BehaviorFSM:
                 self.waiters[d.id] = self.clock_s
         for gone in set(self.waiters) - here:
             del self.waiters[gone]
+
+    @staticmethod
+    def _exit_has_room(
+        ego: VehicleState, route: Route, target: ControlPoint, detections: Sequence[Detection]
+    ) -> bool:
+        """Room on the ego's route past the box at a stop sign or a signal for
+        the whole car plus `EXIT_MARGIN_M`: no vehicle at rest there.
+        Pedestrians are the crossing's and the threat layer's, not this."""
+        if target.kind not in ("stop_sign", "signal"):
+            return True
+        s_c = route.project(target.position)
+        reach = JUNCTION_CLEAR_M * 0.45 + EGO_LENGTH_M + EXIT_MARGIN_M
+        others = [(d.pose.x, d.pose.y, d.speed_mps) for d in detections if d.cls != "pedestrian"]
+        return not exit_blocked(route, s_c, s_c + reach, others)
 
     def _note_own_wait(self, ego: VehicleState, target: ControlPoint) -> None:
         """When the ego came to rest at this all-way stop, by the same rule as
