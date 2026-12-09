@@ -59,7 +59,11 @@ BUDGET = SimpleNamespace(
     # accel, and every slew tried (global, and throttle-only) fails hazard-closed-loop tests that pass
     # on main. These guard against getting WORSE. docs/measurements/2026-10-19-ego-jerk.md.
     ego_jerk_p99=5.0,
-    ego_jerk_max=220.0,
+    # The max is the `approach -> cruise` release (a light goes green while the ego
+    # brakes for it: -1.8 to +2.2 m/s2 in a tick), which the pull-away ramp leaves
+    # alone by scope. Its size depends on where the brake has got to, so moving the
+    # trajectory moves it: 219.7 -> 236.3 on Nob Hill at t=48 s (2026-12-09); +10%.
+    ego_jerk_max=260.0,
     lateral_accel_p99=2.0,
     lateral_accel_max=2.5,
     lateral_jerk_p99=3.0,

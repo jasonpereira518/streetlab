@@ -17,7 +17,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Mapping, Protocol, Sequence, runtime_checkable
 
-from plan.behavior import COMFORT_DECEL_MPS2, SPEED_GAIN, TRACKER_LAG_S, BehaviorFSM
+from plan.behavior import COMFORT_DECEL_MPS2, SPEED_GAIN, TRACKER_LAG_S, BehaviorFSM, BehaviorState
 from plan.hazard import NO_REACTION, Reaction, ThreatAssessor
 from schema import Detection, Plan, SignalState, TurnSignal
 from sim.route import ControlPoint, Lane, LaneSet, Route
@@ -171,17 +171,58 @@ class Planner(Protocol):
         ...
 
 
+#: Pull-away ramp, about 0.5 s from rest to the creep accel; for at most
+#: `PULLAWAY_S`. Under `BUDGET.ego_jerk_p99` (5.0) on purpose: a ramp holds its
+#: rate for many ticks, so at `MAX_JERK_MPS3` (6.0, the hand-over ramp) the
+#: rate itself became Nob Hill's p99 (measured 6.0, 2026-12-09).
+PULLAWAY_JERK_MPS3 = 4.5
+PULLAWAY_S = 1.0
+_PULLAWAY_EDGES = {
+    (BehaviorState.STOP, BehaviorState.CREEP),
+    (BehaviorState.CREEP, BehaviorState.CRUISE),
+}
+
+
 @dataclass(slots=True)
 class CenterlineFollower:
     wheelbase_m: float = 2.9
     fsm: BehaviorFSM = field(default_factory=BehaviorFSM)
     assessor: ThreatAssessor = field(default_factory=ThreatAssessor)
     last_steer: float = 0.0
+    #: The FSM state last tick, and what is left of a pull-away ramp.
+    _prev_state: BehaviorState = BehaviorState.CRUISE
+    _pullaway_left_s: float = 0.0
 
     def reset(self) -> None:
         self.fsm.reset()
         self.assessor.reset()
         self.last_steer = 0.0
+        self._prev_state = BehaviorState.CRUISE
+        self._pullaway_left_s = 0.0
+
+    def _pull_away(self, accel: float, ego: VehicleState, reaction: Reaction, dt: float) -> float:
+        """Ramp the rise in accel at `stop -> creep` and `creep -> cruise` only.
+
+        The speed law has no slew, so at those two moments the accel stepped
+        from about -0.1 to +2.1 m/s^2 in one tick (2026-10-19 measurement).
+        A general slew broke the hazard model three times in October, which is
+        built on the unsmoothed law: so only the rise is capped, only here,
+        never under a reaction, and the ramp ends as soon as the law asks for
+        no more than it allows.
+        """
+        state = self.fsm.state
+        if (self._prev_state, state) in _PULLAWAY_EDGES:
+            self._pullaway_left_s = PULLAWAY_S
+        self._prev_state = state
+        if self._pullaway_left_s <= 0.0:
+            return accel
+        # `plan.manual.jerk_limit`'s upper bound; importing it here is a cycle.
+        capped = ego.accel_mps2 + PULLAWAY_JERK_MPS3 * dt
+        if reaction.kind != "none" or accel <= capped:
+            self._pullaway_left_s = 0.0
+            return accel
+        self._pullaway_left_s -= dt
+        return capped
 
     def _away_lane(self, context: PlanContext) -> Lane | None:
         """The lane the aim point is blending toward, while a lane change is active."""
@@ -289,6 +330,7 @@ class CenterlineFollower:
         accel = _clamp(
             _SPEED_GAIN * (target - ego.speed_mps), -_MAX_DECEL_MPS2, _MAX_ACCEL_MPS2
         )
+        accel = self._pull_away(accel, ego, reaction, context.dt)
 
         lead, _gap = _closest_lead(detections, route, s)
         source_id = None
