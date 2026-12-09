@@ -263,3 +263,49 @@ def test_every_nob_hill_ambient_lane_stays_on_its_carriageway(nob_hill_scene):
             if off > worst[0]:
                 worst = (off, p)
     assert worst[0] < 0.05, f"an ambient lane centre {worst[0]:.2f} m off the road at {worst[1]}"
+
+
+def _arterial_stop():
+    """grid-arterial's eastbound approach to the (-80, -80) all-way stop, with
+    one car at rest at its line."""
+    from sim.agents import IdmTraffic
+
+    built = SyntheticGrid().build("grid-arterial")
+    traffic = IdmTraffic([], built.speed_limit_mps, ego_route=built.ego_route, ambient=built.ambient_lanes)
+    lane = next(
+        lane for lane in built.ambient_lanes
+        if any(cp.position == (-80.0, -80.0) for cp in lane.control_points)
+        and abs(lane.route.heading_at(0.0)) < 0.1  # eastbound
+    )
+    target = next(cp for cp in lane.control_points if cp.position == (-80.0, -80.0))
+    front = traffic._spawn_ambient(lane.route, target.s - 1.0, speed=0.0)
+    traffic._elapsed = 10.0
+    traffic._waiting[front.id] = ((-80.0, -80.0), 5.0)
+    return built, traffic, lane, target, front
+
+
+def test_an_ego_queued_behind_a_car_is_not_its_rival_at_an_all_way_stop():
+    """The ego came to rest in the queue, inside the waiting ring, before the
+    car ahead of it reached the line: traffic's clock said the ego stopped
+    first, and the car at the line waited for a car physically behind it --
+    for good (grid scenes, dense: 205 s)."""
+    from sim.agents import TrafficWorld, _junction_key
+    from sim.vehicle import VehicleState
+
+    built, traffic, lane, target, front = _arterial_stop()
+    x, y = lane.route.point_at(target.s - 9.0)
+    ego = VehicleState(x=x, y=y, heading=lane.route.heading_at(target.s - 9.0), speed_mps=0.0)
+    traffic._ego_waiting[_junction_key(target.position)] = 4.0
+    world = TrafficWorld(ego=ego, ego_route=built.ego_route, t=10.0)
+    assert traffic._may_take_box(front, target, world)
+
+
+def test_an_ego_waiting_at_another_line_still_goes_first():
+    from sim.agents import TrafficWorld, _junction_key
+    from sim.vehicle import VehicleState
+
+    built, traffic, _lane, target, front = _arterial_stop()
+    ego = VehicleState(x=-78.2, y=-90.0, heading=math.pi / 2, speed_mps=0.0)  # southern approach
+    traffic._ego_waiting[_junction_key(target.position)] = 4.0
+    world = TrafficWorld(ego=ego, ego_route=built.ego_route, t=10.0)
+    assert not traffic._may_take_box(front, target, world)

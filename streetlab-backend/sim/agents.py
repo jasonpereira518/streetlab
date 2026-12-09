@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol, runtime_checkable
 
 from schema import SignalState, Size
-from plan.behavior import BOX_TIMEOUT_S, STOP_TIE_S, WAIT_MAX_M, WAIT_MIN_M
+from plan.behavior import BOX_TIMEOUT_S, STOP_TIE_S, WAIT_MAX_M, WAIT_MIN_M, queued_behind
 from sim.route import EGO_LANE_ID, AmbientLane, ControlPoint, Junction, Lane, LaneSet, Route
 from sim.vehicle import BicycleModel, VehicleState
 from sim.levels import Levels
@@ -1614,7 +1614,12 @@ class IdmTraffic(ScriptedTraffic):
             and not (o.route is agent.route and 0 < (agent.s - o.s) % loop < WAIT_MAX_M)
         ]
         ego_since = self._ego_waiting.get(key)
-        if ego_since is not None:
+        # The ego queued behind this one on its own approach is no rival
+        # either: it can come to rest inside the ring before this car reaches
+        # the line, and then this car waited for a car behind it, for good.
+        if ego_since is not None and not queued_behind(
+            (agent.state.x, agent.state.y, h), (world.ego.x, world.ego.y, world.ego.heading)
+        ):
             rivals.append((ego_since, ego))
         for since, (px, py) in rivals:
             if since < mine - STOP_TIE_S:

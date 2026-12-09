@@ -696,7 +696,7 @@ class BehaviorFSM:
             and self._oncoming(ego, target, detections)
         ) or (target.kind == "yield" and self._crossing_due(ego, target, detections))
         if target.kind == "stop_sign":
-            self._track_waiters(target, detections)
+            self._track_waiters(ego, target, detections)
             self._note_own_wait(ego, target)
 
         # Already committed and moving through: re-check clearance so a late
@@ -762,13 +762,20 @@ class BehaviorFSM:
             self.stop_profile = (target.id, decel)
         return stop_ceiling(distance, speed, self.stop_profile[1])
 
-    def _track_waiters(self, target: ControlPoint, detections: Sequence[Detection]) -> None:
+    def _track_waiters(
+        self, ego: VehicleState, target: ControlPoint, detections: Sequence[Detection]
+    ) -> None:
         """Note when each vehicle came to rest at another line of this
         all-way stop: at rest, facing the junction, `WAIT_MIN_M`-`WAIT_MAX_M`
-        from its centre. One that leaves the zone is forgotten."""
+        from its centre. One that leaves the zone is forgotten. A pedestrian
+        on the corner is no driver, and a vehicle queued behind the ego cannot
+        go first -- traffic keeps the same rule for the ego (`sim/agents.py`)."""
         cx, cy = target.position
         here = set()
+        me = (ego.x, ego.y, ego.heading)
         for d in detections:
+            if d.cls == "pedestrian" or queued_behind(me, (d.pose.x, d.pose.y, d.pose.heading)):
+                continue
             dist = math.hypot(d.pose.x - cx, d.pose.y - cy)
             toward = math.cos(math.atan2(cy - d.pose.y, cx - d.pose.x) - d.pose.heading)
             if dist > WAIT_MAX_M or toward <= 0.7:
@@ -1082,6 +1089,8 @@ class BehaviorFSM:
         """
         tx, ty = target.position
         for d in detections:
+            if d.cls == "pedestrian":
+                continue  # someone crossing in front is the crossing's and the threat layer's
             dist = math.hypot(d.pose.x - tx, d.pose.y - ty)
             if dist > JUNCTION_CLEAR_M:
                 continue

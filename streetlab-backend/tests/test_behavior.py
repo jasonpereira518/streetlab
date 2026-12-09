@@ -1309,13 +1309,14 @@ def test_a_yellow_the_tracker_cannot_stop_for_is_driven_through(road):
     assert d.state is BehaviorState.APPROACH
 
 
-def _waiting_car(x, y, heading):
+def _waiting_car(x, y, heading, *, det_id="waiting", cls="car", speed=0.0):
     from schema import Detection, Pose, Size
 
     return Detection(
-        id="waiting", cls="car", pose=Pose(x=x, y=y, heading=heading),
-        size=Size(length=4.6, width=1.9, height=1.45), velocity=(0.0, 0.0),
-        speed_mps=0.0, confidence=1.0, hazard=False, hazard_label=None,
+        id=det_id, cls=cls, pose=Pose(x=x, y=y, heading=heading),
+        size=Size(length=4.6, width=1.9, height=1.45),
+        velocity=(speed * math.cos(heading), speed * math.sin(heading)),
+        speed_mps=speed, confidence=1.0, hazard=False, hazard_label=None,
         ttc_s=None, lane_offset=None, emergency=False,
     )
 
@@ -1371,3 +1372,50 @@ def test_an_ego_stopped_at_a_far_line_still_counts_as_first(road):
         if d.state is BehaviorState.CREEP:
             break
     assert d.state is BehaviorState.CREEP
+
+
+def test_a_car_queued_behind_the_ego_is_not_its_rival(road):
+    """A car that came to rest in the queue behind the ego, inside the waiting
+    ring, while the ego was still rolling up to the line, was noted as having
+    stopped first -- and the ego waited for a car behind it, for good."""
+    cps = [ControlPoint(id="ss", kind="stop_sign", s=50.0, position=(59.0, 0.0))]
+    behind = _waiting_car(38.0, 0.0, 0.0, det_id="behind")
+    fsm = BehaviorFSM()
+    for _ in range(int(1.0 / DT)):
+        fsm.step(ego_at(44.0, 2.0), road, 44.0, cps, {}, DT, detections=[behind])
+    for _ in range(int(4.0 / DT)):
+        d = fsm.step(ego_at(47.0, 0.0), road, 47.0, cps, {}, DT, detections=[behind])
+        if d.state is BehaviorState.CREEP:
+            break
+    assert d.state is BehaviorState.CREEP
+
+
+def test_a_pedestrian_waiting_on_the_corner_does_not_hold_the_ego(road):
+    """Someone standing on the corner, facing the junction, is not a driver
+    who stopped first."""
+    cps = [ControlPoint(id="ss", kind="stop_sign", s=50.0, position=(59.0, 0.0))]
+    walker = _waiting_car(57.2, 10.0, -math.pi / 2, det_id="walker", cls="pedestrian")
+    fsm = BehaviorFSM()
+    for _ in range(int(2.0 / DT)):
+        fsm.step(ego_at(40.0, 3.0), road, 40.0, cps, {}, DT, detections=[walker])
+    for _ in range(int(4.0 / DT)):
+        d = fsm.step(ego_at(47.0, 0.0), road, 47.0, cps, {}, DT, detections=[walker])
+        if d.state is BehaviorState.CREEP:
+            break
+    assert d.state is BehaviorState.CREEP
+
+
+def test_a_walker_on_the_crosswalk_still_stops_the_ego_at_a_junction(road):
+    """Pedestrians are out of the junction checks; someone on the crossing the
+    ego is about to drive over still holds it (`_crossing_ceiling`)."""
+    from plan.behavior import CREEP_MPS
+
+    cps = [
+        ControlPoint(id="ss", kind="stop_sign", s=50.0, position=(59.0, 0.0)),
+        ControlPoint(id="xw", kind="crosswalk", s=49.0, position=(49.0, 0.0), extent=(math.pi / 2, 6.0, 1.5)),
+    ]
+    walker = _waiting_car(49.0, 0.5, math.pi / 2, det_id="walker", cls="pedestrian", speed=1.3)
+    fsm = BehaviorFSM()
+    for _ in range(int(3.0 / DT)):
+        d = fsm.step(ego_at(47.0, 0.0), road, 47.0, cps, {}, DT, detections=[walker])
+    assert d.speed_ceiling_mps < CREEP_MPS
