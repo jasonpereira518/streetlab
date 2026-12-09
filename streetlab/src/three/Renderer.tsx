@@ -48,6 +48,8 @@ import { createShadowBoxes } from './shadowBoxes';
 import { CH, DETECTOR_LAYER_MASK, applyMainLayers, assignChannel } from './layers';
 import { createDetectorCamera, DETECTOR_FRAME } from './detectorCamera';
 import type { Backend } from './detectorCamera';
+import { QualityGovernor, TIERS } from './quality';
+import type { QualityMode, Tier } from './quality';
 
 const SKY_RADIUS = 900;
 const GROUND_SIZE = 3000;
@@ -61,11 +63,19 @@ const PERCEIVED_OUTLINE = '#2DD4BF';
 const BUILD_SLICE_MS = 6;
 /** The cockpit cut: the view dips to black and back over this long. */
 const COCKPIT_DIP_MS = 140;
+/**
+ * `?gputime=1` (capture_frametimes.mjs `--gpu-time`): every frame's GPU time
+ * (timestamp queries, all passes) and the loop body's CPU time land in
+ * `window.__frameProbe`. Off for users: resolving queries costs a readback.
+ */
+const PROBE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('gputime');
 
 export type { Backend };
 
 interface RenderStats {
   backend: Backend;
+  /** The render-quality tier in force (`quality.ts`). */
+  tier: Tier;
   fps: number;
   drawCalls: number;
   triangles: number;
@@ -81,17 +91,19 @@ async function createRenderer(
   const supportsWebGPU =
     typeof navigator !== 'undefined' && 'gpu' in navigator;
 
-  const attempt = async (
+  const create = async (
     forceWebGL: boolean,
+    antialias: boolean,
   ): Promise<{ renderer: THREE.WebGPURenderer; canvas: HTMLCanvasElement }> => {
     const canvas = document.createElement('canvas');
     canvas.className = 'viewport-canvas';
     host.appendChild(canvas);
     const renderer = new THREE.WebGPURenderer({
       canvas,
-      antialias: true,
+      antialias,
       alpha: false,
       forceWebGL,
+      trackTimestamp: PROBE,
     });
     try {
       await renderer.init();
@@ -101,6 +113,18 @@ async function createRenderer(
       throw err;
     }
     return { renderer, canvas };
+  };
+  // No MSAA on the canvas: the display chain's scene pass carries its own 4x
+  // (`createDisplayChain`), and a 4x canvas would only multisample the final
+  // full-screen triangle -- every sample the same colour, a full-resolution
+  // colour+depth buffer and resolve per frame for nothing. A CPU rasteriser
+  // skips the chain and renders straight to the canvas, so it keeps MSAA.
+  const attempt = async (forceWebGL: boolean) => {
+    const made = await create(forceWebGL, false);
+    if (!isSoftwareRenderer(made.renderer)) return made;
+    made.canvas.remove();
+    made.renderer.dispose();
+    return create(forceWebGL, true);
   };
 
   if (supportsWebGPU) {
@@ -153,6 +177,10 @@ const GRADE = {
 
 interface DisplayChain {
   render(): void;
+  /** Bloom on or off; off skips its passes, not just its contribution. */
+  setBloom(on: boolean): void;
+  /** Precompile `root`'s pipelines for the scene pass, lit by `scene`. */
+  compile(root: THREE.Object3D): Promise<void>;
   /** Per-preset gain (`lighting[*].exposure`). */
   exposure: { value: number };
   dispose(): void;
@@ -170,7 +198,8 @@ function createDisplayChain(
   scene: THREE.Scene,
   camera: THREE.Camera,
 ): DisplayChain {
-  const scenePass = pass(scene, camera);
+  // Explicit: the renderer itself is created without MSAA (`createRenderer`).
+  const scenePass = pass(scene, camera, { samples: 4 });
   scenePass.setMRT(mrt({ output, emissive }));
   const lit = scenePass.getTextureNode('output');
   const glow = scenePass.getTextureNode('emissive');
@@ -180,10 +209,50 @@ function createDisplayChain(
     GRADE.saturation,
   );
   const halo = bloom(glow, GRADE.bloomStrength, GRADE.bloomRadius, 0);
-  const pipeline = new THREE.RenderPipeline(renderer, vec4(graded.add(halo.rgb), lit.a));
+  const withBloom = vec4(graded.add(halo.rgb), lit.a);
+  const withoutBloom = vec4(graded, lit.a);
+  const pipeline = new THREE.RenderPipeline(renderer, withBloom);
   const toneMapping = renderer.toneMapping;
   const outputColorSpace = renderer.outputColorSpace;
+  const compileCam = camera.clone();
   return {
+    setBloom(on) {
+      const next = on ? withBloom : withoutBloom;
+      if (pipeline.outputNode === next) return;
+      // Out of the output graph, the bloom node's mip-chain passes no longer run.
+      pipeline.outputNode = next;
+      pipeline.needsUpdate = true;
+    },
+    compile(root) {
+      // Pipelines are keyed on the target they draw into. The scene pass draws
+      // into a 2-attachment, half-float, 4x MSAA target, so a compile against
+      // the canvas (renderer.compileAsync's default) builds pipelines the
+      // first frame never uses, and that frame builds the real ones in-line:
+      // most of the scene-switch hitch. Every layer and no culling, so objects
+      // the old camera pose can't see, or the UI has toggled off, are covered.
+      const target = renderer.getRenderTarget();
+      const mrtWas = renderer.getMRT();
+      const culled: THREE.Object3D[] = [];
+      root.traverse((o) => {
+        if (o.frustumCulled) {
+          o.frustumCulled = false;
+          culled.push(o);
+        }
+      });
+      compileCam.copy(camera);
+      compileCam.layers.enableAll();
+      renderer.setRenderTarget(scenePass.renderTarget);
+      renderer.setMRT(scenePass.getMRT());
+      try {
+        return renderer.compileAsync(root, compileCam, scene);
+      } finally {
+        // compileAsync collects objects synchronously, before its first
+        // await, so the renderer's state and the culling flags can go back now.
+        renderer.setRenderTarget(target);
+        renderer.setMRT(mrtWas);
+        for (const o of culled) o.frustumCulled = true;
+      }
+    },
     render() {
       try {
         pipeline.render();
@@ -285,6 +354,13 @@ function createGround(): GroundRig {
   mesh.name = 'ground';
   mesh.receiveShadow = true;
   mesh.position.y = -0.01;
+  // Last among opaques: it rides with the camera, so depth sorting drew it
+  // first and it shaded the whole screen before roads and blocks covered it.
+  // `Less`, not the default `LessEqual`: where a far road and the plane land
+  // on the same depth value, whatever was drawn first keeps the pixel, as when
+  // the plane went first and the road (drawn after) won the tie.
+  mesh.renderOrder = 1;
+  mat.depthFunc = THREE.LessDepth;
   return {
     mesh,
     nearColor,
@@ -409,6 +485,7 @@ export function Renderer() {
           </span>
           <span>{stats.fps} fps</span>
           <span>{stats.drawCalls} draws</span>
+          {stats.tier !== 'high' && <span title="Render quality lowered to hold the frame rate">{stats.tier}</span>}
         </div>
       )}
     </div>
@@ -427,7 +504,8 @@ function mount(
 ): () => void {
   const { renderer, canvas, backend } = created;
 
-  const pixelRatio = () => Math.min(2, window.devicePixelRatio || 1);
+  let tier: Tier = 'high';
+  const pixelRatio = () => Math.min(2, window.devicePixelRatio || 1) * TIERS[tier].scale;
   renderer.setPixelRatio(pixelRatio());
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -481,6 +559,17 @@ function mount(
 
   const cam = new ChaseCamera(host.clientWidth / Math.max(1, host.clientHeight));
   const chain = isSoftwareRenderer(renderer) ? null : createDisplayChain(renderer, scene, cam.camera);
+
+  // Render quality: `auto` lets the governor pick from frame intervals; a
+  // fixed choice (Params > Quality, or `?quality=`) pins it.
+  const governor = new QualityGovernor();
+  let qualityMode: QualityMode = 'auto';
+  const setTier = (next: Tier) => {
+    if (next === tier) return;
+    tier = next;
+    renderer.setPixelRatio(pixelRatio());
+    chain?.setBloom(TIERS[next].bloom);
+  };
   // Deliberately a separate camera from `cam`: switching the user's view
   // between chase/overhead/cockpit/free must never change what perception
   // sees, nor the rate frames are emitted at.
@@ -491,6 +580,8 @@ function mount(
   const egoLights = new EgoLights();
   let lampSignal: TurnSignal = 'off';
   const fleet = new TrafficFleet();
+  /** Reused every frame by `applyFrame`. */
+  const emergencyIds = new Set<string>();
   const ribbon = new PathRibbon();
   const hazards = new HazardOverlay();
   // The ego and its plan are drawn on a playback clock rather than straight
@@ -572,6 +663,16 @@ function mount(
     hazards.setAccent(String(params.hazard_color ?? tokens.warn));
     applyLighting(String(params.time_of_day ?? 'midday'));
     ego.setHeadlights(headlightsOn(params));
+    const mode = String(params.render_quality ?? 'auto') as QualityMode;
+    if (mode !== qualityMode) {
+      qualityMode = mode;
+      if (mode === 'auto') {
+        governor.tier = tier;
+        governor.settle();
+      } else {
+        setTier(mode);
+      }
+    }
   };
 
   let ground_: HeightFn | null = null;
@@ -593,6 +694,7 @@ function mount(
   const rebuildWorld = (state: SimStoreState) => {
     if (!state.scene || state.sceneEpoch === builtEpoch || state.sceneEpoch === pending?.epoch) return;
     cancelBuild();
+    governor.settle();
     pending = { epoch: state.sceneEpoch, scene: state.scene, steps: buildWorldSteps(state.scene), built: null };
     setBuilding(true);
   };
@@ -619,7 +721,10 @@ function mount(
         const swapIn = () => {
           if (pending === job) swapWorld(job);
         };
-        renderer.compileAsync(job.built.root, cam.camera, scene).then(swapIn, swapIn);
+        (chain ? chain.compile(job.built.root) : renderer.compileAsync(job.built.root, cam.camera, scene)).then(
+          swapIn,
+          swapIn,
+        );
         return;
       }
       if (performance.now() >= until) return;
@@ -808,7 +913,9 @@ function mount(
       );
     }
     fleet.update(next.world_agents, world ? world.groundFor : null, prev.world_agents, u);
-    fleet.setEmergency(new Set(next.detections.filter((d) => d.emergency).map((d) => d.id)), performance.now() / 1000);
+    emergencyIds.clear();
+    for (const d of next.detections) if (d.emergency) emergencyIds.add(d.id);
+    fleet.setEmergency(emergencyIds, performance.now() / 1000);
     ribbon.update(sample.plan, ground_);
     ribbon.setIntent(next.plan.maneuver);
     hazards.update(next.detections, cam.camera, ground_, prev.detections, u);
@@ -829,10 +936,20 @@ function mount(
     sun.position.copy(sunTarget.position).addScaledVector(sunDir, 150);
   };
 
+  type Probe = { cpu: number[]; gpu: number[] };
+  const probe: Probe | null = PROBE
+    ? ((window as unknown as { __frameProbe: Probe }).__frameProbe = { cpu: [], gpu: [] })
+    : null;
   renderer.setAnimationLoop(() => {
     const now = performance.now();
-    const dt = Math.min(0.1, (now - lastTime) / 1000);
+    const intervalMs = now - lastTime;
+    const dt = Math.min(0.1, intervalMs / 1000);
     lastTime = now;
+    // Judged from display intervals; a build or compile in flight is not steady cost.
+    if (qualityMode === 'auto') {
+      if (pending) governor.settle();
+      setTier(governor.frame(intervalMs));
+    }
 
     stepBuild();
     timeline.advance(dt);
@@ -937,12 +1054,20 @@ function mount(
       }
     }
 
+    if (probe) {
+      probe.cpu.push(performance.now() - now);
+      void renderer.resolveTimestampsAsync('render').then((ms) => {
+        if (ms != null) probe.gpu.push(ms);
+      });
+    }
+
     fpsFrames++;
     fpsAccum += dt;
     if (now - lastStatsAt > 500) {
       const fps = Math.round(fpsFrames / Math.max(1e-3, fpsAccum));
       setStats({
         backend,
+        tier,
         fps,
         drawCalls: renderer.info.render.drawCalls,
         triangles: renderer.info.render.triangles,

@@ -67,7 +67,9 @@ export function createShadowBoxes(
     if (box) return box;
     box = new THREE.Mesh(boxGeo, boxMat);
     box.renderOrder = 6;
-    box.frustumCulled = false;
+    // Culled like any mesh: a unit box placed by its matrix, so its bounds
+    // are exact. Each one is two draws (double-sided transparent), so a box
+    // behind the camera was two draws for nothing.
     box.layers.set(CH.OVERLAY);
     group.add(box);
     boxes[i] = box;

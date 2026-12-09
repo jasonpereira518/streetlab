@@ -15,6 +15,8 @@ cd "$(dirname "$0")"
 #   with a fresh session.
 # CPU throttling is left at the default (request-based billing): an open WebSocket counts as an
 #   active request, so a live session gets full CPU and an idle service costs nothing.
+# --cpu-boost: extra CPU while an instance starts, so the first visitor after idle
+#   (min-instances 0) waits less for the cold start; billed only during startup.
 # --source builds in Cloud Build, so an Apple-silicon Mac does not push an arm64 image.
 # "^@^" makes @ the env-var separator, because ALLOWED_ORIGINS itself contains commas.
 gcloud run deploy streetlab-sim \
@@ -23,6 +25,7 @@ gcloud run deploy streetlab-sim \
   --region us-east1 \
   --port 8080 \
   --cpu 1 \
+  --cpu-boost \
   --memory 1Gi \
   --min-instances 0 \
   --max-instances 1 \

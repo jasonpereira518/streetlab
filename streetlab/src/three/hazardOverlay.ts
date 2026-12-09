@@ -119,7 +119,6 @@ export class HazardOverlay {
 
     const box = new THREE.Mesh(this.boxGeo, this.boxMat);
     box.renderOrder = 5;
-    box.frustumCulled = false;
 
     const spriteMat = new THREE.SpriteNodeMaterial({
       transparent: true,
@@ -129,7 +128,6 @@ export class HazardOverlay {
     });
     const sprite = new THREE.Sprite(spriteMat);
     sprite.renderOrder = 20;
-    sprite.frustumCulled = false;
 
     // Annotations: the detector must never photograph its own billboards.
     box.layers.set(CH.OVERLAY);
