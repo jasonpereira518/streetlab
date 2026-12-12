@@ -29,7 +29,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable
 
 from perception.driver_view import can_see
-from plan.hazard import stopping_distance
 from schema import HazardSummary, Size
 from sim.agents import (
     _SAME_LANE_M,
@@ -43,6 +42,27 @@ from sim.vehicle import BicycleModel, VehicleState
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle, `sim.loop` imports this
     from sim.loop import Simulation
+
+
+#: The rule-based ego's stopping model, copied from `plan.hazard` (not imported,
+#: so the world does not depend on the ego's planner). Stagings still place
+#: hazards where that ego can just stop, which is a coupling to the old engine;
+#: the pose-keyed hazard director replaces it. Values as in `plan/hazard.py`.
+_EGO_SPEED_GAIN = 0.9
+_EGO_MAX_DECEL_MPS2 = 4.5
+_EGO_SATURATION_MPS = _EGO_MAX_DECEL_MPS2 / _EGO_SPEED_GAIN
+_EGO_STOPPED_MPS = 0.3
+
+
+def stopping_distance(speed_mps: float) -> float:
+    """Distance the rule-based ego needs to stop from `speed_mps` (see `plan.hazard`)."""
+    v = max(speed_mps, 0.0)
+    if v <= _EGO_SATURATION_MPS:
+        return max(v - _EGO_STOPPED_MPS, 0.0) / _EGO_SPEED_GAIN
+    return (v * v - _EGO_SATURATION_MPS**2) / (2.0 * _EGO_MAX_DECEL_MPS2) + (
+        _EGO_SATURATION_MPS - _EGO_STOPPED_MPS
+    ) / _EGO_SPEED_GAIN
+
 
 #: A cut-in is defined in TIME, not metres, and that is what makes it a hazard
 #: at all rather than a hazard at one particular speed.

@@ -22,10 +22,19 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol, runtime_checkable
 
 from schema import SignalState, Size
-from plan.behavior import BOX_TIMEOUT_S, STOP_TIE_S, WAIT_MAX_M, WAIT_MIN_M
 from sim.route import EGO_LANE_ID, AmbientLane, ControlPoint, Junction, Lane, LaneSet, Route
 from sim.vehicle import BicycleModel, VehicleState
 from sim.levels import Levels
+
+#: All-way stops: a vehicle at rest this far from a junction's centre, facing
+#: it, is waiting at a line; arrivals this close count as together; a box this
+#: long empty breaks a tie all round. Traffic's own values. They started as
+#: copies of the ego planner's (`plan/behavior.py`), which this module no
+#: longer imports, so the world does not depend on how the ego decides.
+WAIT_MIN_M = 6.0
+WAIT_MAX_M = 22.0
+STOP_TIE_S = 0.5
+BOX_TIMEOUT_S = 3.0
 
 # How quickly a scripted agent converges on its target speed. Not a physical
 # limit — just enough smoothing that traffic does not teleport between speeds

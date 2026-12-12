@@ -18,6 +18,7 @@ from evaluation.driving_metrics import (
     hard_brakes,
     hazard_reactions,
     min_time_gap,
+    outcome_summary,
     perception_staleness,
     route_progress_m,
     time_gaps,
@@ -196,3 +197,24 @@ def test_closed_loop_summary_is_json_serialisable():
     import json
 
     json.dumps(closed_loop_summary(run()))
+
+
+# -- outcome summary (engine-agnostic) --------------------------------------- #
+
+
+def test_outcome_summary_is_judged_from_poses_and_speeds_not_planner_labels():
+    # 3 frames at rest, 4 moving 1 m per frame along x, 3 at rest again.
+    speed = np.array([0, 0, 0, 10, 10, 10, 10, 0, 0, 0], dtype=float)
+    x = np.array([0, 0, 0, 1, 2, 3, 4, 4, 4, 4], dtype=float)
+    r = run(
+        speed=speed, ego_x=x, ego_y=np.zeros(10), ego_heading=np.zeros(10),
+        # Planner labels that must not move the outcome.
+        maneuver=np.full(10, "emergency_brake", "<U16"), state=np.full(10, "stop", "<U9"),
+    )
+    out = outcome_summary(r)
+    assert out["distance_m"] == pytest.approx(4.0)
+    assert out["longest_standstill_s"] == pytest.approx(3 * DT)
+    assert out["contacts"] == 0 and out["hard_brakes"] == 0
+    assert out == outcome_summary(run(
+        speed=speed, ego_x=x, ego_y=np.zeros(10), ego_heading=np.zeros(10),
+    )) | {"label": "synthetic"}

@@ -418,8 +418,10 @@ def record(
 ) -> Run:
     """Step `sim` for `seconds` and record what the ego and the traffic did.
 
-    Reads `sim._planner.fsm` and `sim._traffic.agents`, as `test_lane_changes.py`
-    already does: neither is on the wire, and both are what the question is about.
+    Reads `sim._traffic.agents` (world truth, not on the wire). Also reads the
+    rule-based planner's FSM when the engine has one, for the old budgets'
+    stop and lane-change columns; an engine without one records those as
+    blank, and its outcomes come from world truth alone (`outcome_summary`).
     The budgets are defined on hazard-free runs and nothing here filters hazard
     frames, so `inject` is for the closed-loop scorecard only: each `(t, kind)`
     fires `inject_hazard` on the first step at or after `t`.
@@ -458,12 +460,13 @@ def record(
                 injected.append((sim.world.t, kind))
         sim.step()
         ego = sim.world.ego
-        fsm = sim._planner.fsm
+        fsm = getattr(sim._planner, "fsm", None)
+        target_id = fsm.target_id if fsm is not None else None
         t[i], speed[i], accel[i], yaw[i] = sim.world.t, ego.speed_mps, ego.accel_mps2, ego.yaw_rate
-        lc = fsm.lane_change
+        lc = fsm.lane_change if fsm is not None else None
         phase[i] = lc.phase if lc is not None else "none"
-        state[i] = fsm.state.value
-        target_kind[i] = kinds.get(fsm.target_id, "") if fsm.target_id else ""
+        state[i] = fsm.state.value if fsm is not None else ""
+        target_kind[i] = kinds.get(target_id, "") if target_id else ""
 
         ego_s = route.project((ego.x, ego.y))
         route_s[i] = ego_s
@@ -486,8 +489,8 @@ def record(
                 for a in sim._traffic.agents
             )
         )
-        if fsm.target_id in stops_at:
-            line_gap[i] = route.signed_gap(ego_s, stops_at[fsm.target_id])
+        if target_id in stops_at:
+            line_gap[i] = route.signed_gap(ego_s, stops_at[target_id])
 
         best = LEAD_HORIZON_M
         for agent in sim._traffic.agents:
@@ -578,6 +581,42 @@ def make_sim(key: str, nob_hill_scene, *, seed: int | None = None, **sim_kwargs)
     elif key in ("grid_slow", "overtake"):
         sim.apply_dict({"id": "s", "cmd": "set_param", "key": "traffic_speed_scale", "value": 0.45})
     return sim
+
+
+def distance_m(run: Run) -> float:
+    """Path length the ego drove, from its recorded poses (no route needed)."""
+    if len(run.ego_x) < 2:
+        return 0.0
+    return float(np.hypot(np.diff(run.ego_x), np.diff(run.ego_y)).sum())
+
+
+def longest_standstill_s(run: Run) -> float:
+    """Longest contiguous stretch at rest (below `REST_MPS`), seconds."""
+    rest = np.asarray(run.speed) < REST_MPS
+    longest = current = 0
+    for r in rest:
+        current = current + 1 if r else 0
+        longest = max(longest, current)
+    return longest * run.dt
+
+
+def outcome_summary(run: Run) -> dict:
+    """What happened, judged from world truth only: the same for any engine.
+
+    Nothing here reads what the planner says about itself (maneuver labels,
+    reaction sources, FSM state), so it scores the rule-based planner and a
+    new engine on equal terms. Red entries, stop compliance and rest position
+    against the true line join once the world carries painted stop bars.
+    """
+    return {
+        "label": run.label,
+        "seconds": float(run.t[-1]),
+        "distance_m": distance_m(run),
+        "contacts": collisions(run),
+        "hard_brakes": hard_brakes(run),
+        "min_time_gap_s": min_time_gap(run),
+        "longest_standstill_s": longest_standstill_s(run),
+    }
 
 
 def closed_loop_summary(run: Run) -> dict:
