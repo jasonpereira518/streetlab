@@ -156,6 +156,7 @@ class AgentBox:
     heading: float
     length: float
     width: float
+    cls: str = ""
 
 
 @dataclass(frozen=True)
@@ -324,11 +325,13 @@ def boxes_overlap(a, b) -> bool:
     return True
 
 
-def collisions(run: Run) -> int:
+def collisions(run: Run, levels=None) -> int:
     """How many times the ego's box came to overlap an agent's.
 
     Counted per (agent, contiguous overlap): a car that stays inside the ego for
     a second is one collision, not sixty. Zero when the run recorded no poses.
+    With `levels` (`sim.levels.Levels`), a pair it calls apart -- one on a deck
+    crossing over the other -- is not a contact.
     """
     if not len(run.ego_x) or not run.agent_boxes:
         return 0
@@ -340,7 +343,10 @@ def collisions(run: Run) -> int:
         for b in boxes:
             if math.hypot(b.x - ego[0], b.y - ego[1]) > COLLISION_PREFILTER_M:
                 continue
-            if boxes_overlap(ego, (b.x, b.y, b.heading, b.length, b.width)):
+            if boxes_overlap(ego, (b.x, b.y, b.heading, b.length, b.width)) and not (
+                levels is not None
+                and levels.apart(SimpleNamespace(x=ego[0], y=ego[1], heading=ego[2]), b)
+            ):
                 now.add(b.id)
         count += len(now - touching)
         touching = now
@@ -438,7 +444,10 @@ def controlled_boxes(sim: Simulation) -> list[tuple[tuple[float, float], float]]
 
 
 def traffic_box_stall_s(run: Run, boxes: Sequence[tuple[tuple[float, float], float]]) -> float:
-    """Longest time any one agent stood (below `MOVING_MPS`) inside a box."""
+    """Longest time any one vehicle stood (below `MOVING_MPS`) inside a box.
+
+    Not walkers: one waiting at the kerb end of a crosswalk is inside a box's
+    radius, and that is where it should be."""
     from plan.behavior import MOVING_MPS
 
     still: dict[str, float] = {}
@@ -446,7 +455,7 @@ def traffic_box_stall_s(run: Run, boxes: Sequence[tuple[tuple[float, float], flo
     for frame, speeds in zip(run.agent_boxes, run.agent_speed):
         now: dict[str, float] = {}
         for a in frame:
-            if speeds.get(a.id, math.inf) < MOVING_MPS and any(
+            if a.cls != "pedestrian" and speeds.get(a.id, math.inf) < MOVING_MPS and any(
                 math.dist((a.x, a.y), c) < r for c, r in boxes
             ):
                 now[a.id] = still.get(a.id, 0.0) + run.dt
@@ -575,7 +584,7 @@ def record(
         degraded[i] = pipeline is not None and pipeline.stats(sim.perception_mode).health == "degraded"
         boxes.append(
             tuple(
-                AgentBox(a.id, a.state.x, a.state.y, a.state.heading, a.size.length, a.size.width)
+                AgentBox(a.id, a.state.x, a.state.y, a.state.heading, a.size.length, a.size.width, a.cls)
                 for a in sim._traffic.agents
             )
         )
