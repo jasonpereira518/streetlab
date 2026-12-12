@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Protocol, Sequence
+from typing import Mapping, Protocol, Sequence
 
 from perception.service import MAX_RANGE_M
 from plan.behavior import COMFORT_DECEL_MPS2, MOVING_MPS, stop_ceiling
@@ -250,6 +250,7 @@ def strip_window(
     route: Route,
     ego_s: float,
     centre_m: float = 0.0,
+    braking_mps2: float = 0.0,
 ) -> StripWindow | None:
     """The detection's window in the ego's path, or None if it never matters.
 
@@ -268,6 +269,10 @@ def strip_window(
     steering away from what is in its old lane, and a strip left on the old
     lane would brake for the very thing the manoeuvre is avoiding.
     `offset_m` on the result is relative to this centre.
+
+    `braking_mps2` is how hard the detection is slowing (`ThreatAssessor`
+    estimates it): one braking and still outside the strip, that ordinary
+    braking (`BRAKING_STOP_MPS2`) stops short of it, has no window.
     """
     ds = route.project((det.pose.x, det.pose.y))
     along_off = 0.0
@@ -304,6 +309,14 @@ def strip_window(
     t_in, t_out = _interval_inside(offset, lateral_speed, strip_half)
     if t_out < 0.0:
         return None  # already crossed, or never crosses
+    if (
+        t_in > 0.0
+        and braking_mps2 >= BRAKING_MIN_MPS2
+        and det.speed_mps**2 / (2.0 * BRAKING_STOP_MPS2) + BRAKING_SLACK_M < det.speed_mps * t_in
+    ):
+        # Braking to stop short of the path: a car slowing for its red while
+        # the ego turns across its street on the green (dense grid loop).
+        return None
 
     bumper_gap = centre_gap - half_along - EGO_LENGTH_M / 2
     closing = ego.speed_mps - along_speed
@@ -327,6 +340,18 @@ def strip_window(
         offset_m=offset,
         strip_half_m=strip_half,
     )
+
+
+#: Braking-aware windows (`strip_window`): slowing at least this hard counts
+#: as braking, smoothed over this long, and a stop at this rate must fall this
+#: far short of the strip. Judged at ordinary braking, not the rate it shows:
+#: IDM eases off near its line (0.6 m/s^2 for a tick), and judged on that a
+#: truck stopping for its red flickered back into the path and AEB fired
+#: twelve times (dense boulevard, seed 7).
+BRAKING_MIN_MPS2 = 0.5
+BRAKING_TAU_S = 1.0
+BRAKING_STOP_MPS2 = 2.0
+BRAKING_SLACK_M = 1.0
 
 
 def _interval_inside(offset: float, speed: float, half: float) -> tuple[float, float]:
@@ -364,11 +389,12 @@ def windows(
     route: Route,
     ego_s: float,
     centre_m: float = 0.0,
+    braking: Mapping[str, float] | None = None,
 ) -> list[StripWindow]:
     """Strip windows for every detection that has one, computed once per tick."""
     out = []
     for d in detections:
-        w = strip_window(d, ego, route, ego_s, centre_m)
+        w = strip_window(d, ego, route, ego_s, centre_m, (braking or {}).get(d.id, 0.0))
         if w is not None:
             out.append(w)
     return out
@@ -666,10 +692,37 @@ class ThreatAssessor:
     rules: list[Rule] = field(
         default_factory=lambda: [AebRule(), YieldToEntryRule(), PullOverRule()]
     )
+    #: Last speed, smoothed braking rate and samples seen per detection id.
+    _speeds: dict[str, float] = field(default_factory=dict)
+    _braking: dict[str, float] = field(default_factory=dict)
+    _samples: dict[str, int] = field(default_factory=dict)
 
     def reset(self) -> None:
         for r in self.rules:
             r.reset()
+        self._speeds.clear()
+        self._braking.clear()
+        self._samples.clear()
+
+    def _track_braking(self, detections: Sequence[Detection], dt: float) -> None:
+        """How hard each detection is slowing, from its speed tick to tick,
+        smoothed over `BRAKING_TAU_S` -- a plain mean while the track is
+        younger than that, so a car first seen already braking reads as
+        braking at once (it came into range 0.6 s before AEB fired for it,
+        dense grid loop, seed 1). ponytail: a first-order filter on
+        reported speed; a noisy source reads a little braking that is not
+        there, which only drops a window while the stop it implies is still
+        short of the strip -- add a proper tracker if that ever bites."""
+        speeds, braking, samples = {}, {}, {}
+        for d in detections:
+            prev = self._speeds.get(d.id)
+            b = self._braking.get(d.id, 0.0)
+            n = self._samples.get(d.id, 0)
+            if prev is not None and dt > 0.0:
+                n += 1
+                b += ((prev - d.speed_mps) / dt - b) * max(dt / BRAKING_TAU_S, 1.0 / n)
+            speeds[d.id], braking[d.id], samples[d.id] = d.speed_mps, b, n
+        self._speeds, self._braking, self._samples = speeds, braking, samples
 
     def assess(
         self,
@@ -680,8 +733,9 @@ class ThreatAssessor:
         dt: float,
         centre_m: float = 0.0,
     ) -> Reaction:
+        self._track_braking(detections, dt)
         inp = RuleInput(
-            windows(detections, ego, route, ego_s, centre_m), ego, route, ego_s, dt, detections
+            windows(detections, ego, route, ego_s, centre_m, self._braking), ego, route, ego_s, dt, detections
         )
         # Every rule steps every tick, fired or not: a rule's dwell timers and
         # latches must keep running while another rule is the one reported.
