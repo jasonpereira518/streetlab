@@ -352,3 +352,24 @@ def test_a_walker_standing_in_the_junction_does_not_hold_an_all_way_stop():
         ego=VehicleState(x=200.0, y=200.0, heading=0.0, speed_mps=0.0), ego_route=built.ego_route, t=10.0
     )
     assert traffic._may_take_box(front, target, world)
+
+
+def test_a_car_does_not_come_round_in_front_of_one_driving_into_its_start():
+    """Dense Nob Hill, seed 7 (2026-12-09): a motorcycle at the extract's
+    edge came round at its street's start -- inside a signalled junction's
+    box -- 5.6 m in front of a car crossing it on the green. Each was then in
+    the other's path, 1 m apart, for the rest of the run. The start was clear
+    of bodies; it was not clear of the car about to arrive."""
+    from sim.agents import IdmTraffic, TrafficWorld
+    from sim.route import AmbientLane, Route
+    from sim.vehicle import VehicleState
+
+    east = Route([(0.0, 0.0), (100.0, 0.0)], closed=False)
+    north = Route([(2.0, -60.0), (2.0, 60.0)], closed=False)
+    traffic = IdmTraffic([], 13.0, ambient=[AmbientLane(east, []), AmbientLane(north, [])])
+    moto = traffic._spawn_ambient(east, 98.0, speed=0.0)
+    car = traffic._spawn_ambient(north, 53.0, speed=4.0)  # nose ~4.7 m short of the start
+    far = VehicleState(x=900.0, y=900.0, heading=0.0, speed_mps=0.0)
+    world = TrafficWorld(ego=far, ego_route=None, t=10.0)
+    traffic._come_round(moto, world)
+    assert moto.route is east and moto.s > 90.0, f"came round at s={moto.s:.1f} in front of {car.id}"

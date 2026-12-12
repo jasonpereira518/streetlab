@@ -646,9 +646,6 @@ _TURN_LEAD_M = 6.0
 
 #: Below this a held vehicle counts as stopped rather than driving slowly.
 _STANDSTILL_MPS = 0.5
-#: How far short of a body a walker that has stopped for it stands: IDM's
-#: minimum gap, and a little for its creep.
-_HELD_PAD_M = 0.5
 
 #: How fast an agent slides sideways into a lane it has just entered, m/s.
 #: 1.2 m/s puts a 3.6 m traverse at 3.0 s, which is an unhurried real-world
@@ -878,19 +875,23 @@ class IdmTraffic(ScriptedTraffic):
         self._arrive_able_to_stop(agent)
         return agent
 
-    def _tail_clear(self, agent: Agent) -> bool:
-        """Nothing but its own lane's traffic is in the sweep of the tight
-        corner `agent` is about to take, or will be within `_TAIL_CLEAR_S`
-        accelerating as IDM does. True away from one."""
+    def _tight_turns_of(self, agent: Agent) -> list[tuple[float, float, np.ndarray]]:
         key = (id(agent.route), agent.size.length)
         turns = self._turns.get(key)
         if turns is None:
             turns = self._turns[key] = _tight_turns(agent.route, agent.size.length)
+        return turns
+
+    def _tail_clear(self, agent: Agent) -> bool:
+        """Nothing but its own lane's traffic is in the sweep of the tight
+        corner `agent` is about to take, or will be within `_TAIL_CLEAR_S`
+        accelerating as IDM does. True away from one."""
+        at = agent.s
         n = agent.route.length_m
-        for lo, hi, boxes in turns:
-            if not 0.0 <= (agent.s - lo) % n <= hi - lo:
+        for lo, hi, boxes in self._tight_turns_of(agent):
+            if not 0.0 <= (at - lo) % n <= hi - lo:
                 continue
-            lx, ly = agent.route.point_at(agent.s)
+            lx, ly = agent.route.point_at(at)
             nx, ny = lateral_unit(agent.route, agent.s)
             for other in self._agents:
                 if other is agent or other.route is agent.route or other.cls == "pedestrian":
@@ -1144,6 +1145,17 @@ class IdmTraffic(ScriptedTraffic):
             near = np.array(_box(st.x, st.y, st.heading, other.size.length, other.size.width))
             if _box_separation(body, near).min() < _COME_ROUND_CLEAR_M:
                 return
+            # Nor in front of one about to drive into it: a street's start
+            # can lie inside a junction's box, and a motorcycle came round
+            # 5.6 m ahead of a car crossing it on its green (dense Nob Hill).
+            if st.speed_mps > _STANDSTILL_MPS:
+                ahead = np.array([
+                    other.route.point_at(other.s + st.speed_mps * k + d)
+                    for k in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0)
+                    for d in (0.0, other.size.length / 2)
+                ])
+                if _point_box_distance(ahead, body).min() < other.size.width / 2 + _COME_ROUND_CLEAR_M:
+                    return
         agent.route = route
         agent.s = start
         agent.cleared_control_id = None
@@ -1840,14 +1852,12 @@ class IdmTraffic(ScriptedTraffic):
             rn = self._next_pass.get("ego" if who == "ego" else id(who))
             if rn is None or rn[0].key != p.key:
                 continue
-            if (
-                agent.cls != "pedestrian"
-                and getattr(who, "cls", None) == "pedestrian"
-                and _intrusion_gap(who, agent.state, agent.size) <= _IDM_MIN_GAP_M + _HELD_PAD_M
-            ):
-                # A walker stopped for this body (the walker body rule) waits
-                # for it to go: giving way to it too held a bus and the walker
-                # at a crossing for good (dense boulevard, seed 7).
+            if agent.cls != "pedestrian" and getattr(who, "cls", None) == "pedestrian":
+                # Gaps are for vehicles. A walker in or stepping into this lane
+                # is a leader (`_cross_route_leader`); read as uncontrolled
+                # through traffic, the pavement's stream starved a stop sign
+                # (dense grid loop, 91 s), and a walker stopped for a bus held
+                # the bus that held it (dense boulevard).
                 continue
             c = math.cos(state.heading - h)
             r_entry, r_eta = rn[1], rn[2]
