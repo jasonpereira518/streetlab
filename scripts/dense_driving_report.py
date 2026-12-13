@@ -67,7 +67,7 @@ def report(key: str, seed: int, seconds: float, scene) -> dict:
         "longest_standstill_s": standstill,
         "longest_standstill_from_s": at,
         "aeb": [e.__dict__ for e in aeb_episodes(run)],
-        "contacts": collisions(run),
+        "contacts": collisions(run, levels=sim._traffic._levels),  # not a car on a deck overhead
         "traffic_box_stall_s": traffic_box_stall_s(run, controlled_boxes(sim)),
         "step_ms_mean": float(step_s.mean() * 1e3),
         "step_ms_p95": float(np.percentile(step_s, 95) * 1e3),
