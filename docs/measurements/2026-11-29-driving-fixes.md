@@ -1,4 +1,4 @@
-# Driving fixes: dense traffic, measured - 2026-12-12
+# Driving fixes: dense traffic, measured (spec 2026-11-29; measured 2026-12-12)
 
 Branch `claude/driving-fixes` (worktree `driving-fixes`), base `3520f48` (origin/main), measured at
 `e6787b0` plus the report-script change in this commit. Spec:
@@ -42,11 +42,15 @@ Acceptance (spec section 6), as `tests/test_dense_driving.py` pins it on all six
   more than that; the queue reaches back past the (80, 0) signal, and the ego, correctly, holds at
   its green until its exit has room for it (48-53 s). Whether the scenario should be this dense is a
   scope call, not a driving fault.
-- **Loop bus tail on a corner taken moving (1 strict xfail, dense grid-merge seed 7,
-  `test_vehicle_clearance`).** The bus's tail check runs only when it is at rest short of a tight
-  corner. Taking one on a green without stopping, its tail swung 0.85 m into a truck passing in the
-  lane beside it. A check while moving fixed that case but held the bus where grid-merge's staged
-  merge car then cut into the ego alongside it (non-dense seeds 7 and 11), so it was backed out.
+- **Regression: loop bus tail on a corner taken moving (1 strict xfail, dense grid-merge seed 7,
+  `test_vehicle_clearance`).** This passed on base. The bus's tail check runs only when it is at
+  rest short of a tight corner. Taking one on a green without stopping, its tail swung 0.85 m into
+  a truck passing in the lane beside it. A check while moving fixed that case, but held the bus
+  where grid-merge's staged merge car then cut into the ego alongside it (non-dense seeds 7 and 11),
+  so it was backed out.
+- **All-way stops serve head of line.** A car held at its line for exit room keeps its place as
+  the earliest waiter, and the other approaches wait for it, even ones whose exits are free. This
+  is likely part of the boulevard's 5.3 s per car. It is a design call, not yet made.
 
 ## What changed
 
@@ -65,15 +69,28 @@ Hazard layer (`plan/hazard.py`):
 - An oncoming mover's window is judged where its straight path runs closest to the strip
   (`_OPPOSING_COS = -0.5`, sampled every `_APPROACH_STEP_S = 0.25` s). A path that never comes within
   the strip gets no window. This was the AEB "with nothing in the path" at every grid right turn.
-- A crossing car braking to stop short of the path has no window. Braking is estimated per detection
+- A vehicle braking to stop short of the path has no window. Braking is estimated per detection
   from its reported speed: a bias-corrected mean over `BRAKING_TAU_S = 1.0`, counting from
-  `BRAKING_MIN_MPS2 = 0.5`. The stop is judged at ordinary braking, `BRAKING_STOP_MPS2 = 2.0` plus
-  `BRAKING_SLACK_M = 1.0`. Three versions were measured on the way:
+  `BRAKING_MIN_MPS2 = 0.5`. The stop is judged at ordinary braking (`BRAKING_STOP_MPS2 = 2.0`)
+  plus `BRAKING_SLACK_M = 1.0`, for cars, trucks, buses and motorcycles only. Versions measured
+  on the way:
   - at 0.25 s smoothing, judged on the estimate itself, trucks easing off near their line flickered
     back in and AEB fired twelve times;
-  - starting from zero, a car first seen already braking was read as cruising.
+  - starting from zero, a car first seen already braking was read as cruising;
+  - judged at the rate shown (final review): a truck stopping short eased off near its line and
+    AEB fired for it on dense boulevard seed 7, so the fixed 2.0 stayed.
 
-  A car that does not brake still triggers AEB. This is planner-internal; there is no wire change.
+  **Ground truth only.** Under noisy-truth, a tracked speed over noisy positions reads braking that
+  is not there. With the rule on, the grid red-light runner came 0.6-2.8 m closer on 4 of 8 seeds;
+  on seed 3 a clean miss (+0.02 m) became -2.73 m. Narrowing the estimate (vehicles only, a 0.25 s
+  minimum track age, a 4.5 m/s^2 plausibility cap) did not restore it. So under noisy-truth and ML
+  the planner judges every mover at constant speed, as on base, and the dense false AEBs this rule
+  removed are still there in those modes. `test_braking_aware_windows_never_bring_a_noisy_runner_closer`
+  pins it. A car that does not brake still triggers AEB in every mode. Planner-internal; there is no
+  wire change.
+
+- The box rule's exit-room check ignores staged hazard cars. A stalled car just past the box held
+  the ego at its line for as long as it stood (up to 45 s); the threat layer handles it instead.
 
 Traffic (`sim/agents.py`):
 
@@ -120,12 +137,18 @@ external load average went from 52 to 9 during the run, and both shared it.
 
 Within the plan's 10% budget on p95, so no caching was added.
 
-## Suites at `e6787b0`
+## Suites
 
-- backend, not slow: 1740 passed, 1 skipped;
-- backend, slow: 343 passed, 6 xfailed;
-- `tests/test_dense_driving.py`: 22 passed, 2 xfailed;
-- frontend: vitest 464 passed; `tsc --noEmit` clean;
+At `e6787b0`: backend not slow 1740 passed, 1 skipped; slow 343 passed, 6 xfailed; dense module
+22 passed, 2 xfailed; vitest 464 passed; `tsc --noEmit` clean.
+
+After the final-review fix pass (this branch's last commit):
+
+- backend, not slow: 1742 passed, 1 skipped;
+- backend, slow (dense module excluded): 347 passed, 6 xfailed; this includes the four new
+  noisy-truth runner seeds;
+- `tests/test_dense_driving.py`: 22 passed, 2 xfailed, with zero vehicle AEB on all six runs;
+- frontend unchanged since `e6787b0`;
 - e2e: 37 passed, 1 failed, 2 skipped. The failure, `location.spec.ts › searching an address loads
   and drives it`, failed again when re-run alone. It needs live Overpass, and this machine's address
   is banned by overpass-api.de (its status endpoint says so); the scene never arrived within 60 s.

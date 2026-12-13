@@ -1463,6 +1463,20 @@ def test_a_rolling_ego_keeps_its_green_latch(road):
     assert d.state is BehaviorState.CRUISE
 
 
+def test_a_stalled_hazard_car_in_the_exit_does_not_hold_the_ego(road):
+    """Final review (2026-12-12): a staged stalled car just past the box held
+    the ego at its line for as long as it stood (up to 45 s); before the box
+    rule the ego entered, stopped behind it and passed it. The threat layer
+    handles a hazard car, as it did then (plan Review Focus 4's fallback)."""
+    stalled = _exit_blocker().model_copy(update={"hazard": True, "hazard_label": "stalled"})
+    fsm = BehaviorFSM()
+    for _ in range(int(3.0 / DT)):
+        d = fsm.step(ego_at(47.0, 0.0), road, 47.0, _STOP, {}, DT, detections=[stalled])
+        if d.state is BehaviorState.CREEP:
+            break
+    assert d.state is BehaviorState.CREEP
+
+
 def test_a_walker_in_the_exit_lane_does_not_hold_the_ego(road):
     fsm = BehaviorFSM()
     for _ in range(int(3.0 / DT)):

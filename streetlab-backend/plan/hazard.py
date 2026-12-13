@@ -311,6 +311,7 @@ def strip_window(
         return None  # already crossed, or never crosses
     if (
         t_in > 0.0
+        and det.cls in BRAKING_CLASSES
         and braking_mps2 >= BRAKING_MIN_MPS2
         and det.speed_mps**2 / (2.0 * BRAKING_STOP_MPS2) + BRAKING_SLACK_M < det.speed_mps * t_in
     ):
@@ -352,6 +353,10 @@ BRAKING_MIN_MPS2 = 0.5
 BRAKING_TAU_S = 1.0
 BRAKING_STOP_MPS2 = 2.0
 BRAKING_SLACK_M = 1.0
+#: Vehicles only: the case is a car stopping at its line (final review,
+#: 2026-12-12). Judging the stop at the rate shown instead brought back a
+#: truck AEB on dense boulevard seed 7 when the truck eased off near its line.
+BRAKING_CLASSES = frozenset({"car", "truck", "bus", "motorcycle"})
 
 
 def _interval_inside(offset: float, speed: float, half: float) -> tuple[float, float]:
@@ -692,6 +697,15 @@ class ThreatAssessor:
     rules: list[Rule] = field(
         default_factory=lambda: [AebRule(), YieldToEntryRule(), PullOverRule()]
     )
+    #: Braking-aware windows need exact detection speeds (ground truth). A
+    #: tracked speed over noisy positions reads braking that is not there:
+    #: under noisy-truth a red-light runner lost its window to it and came
+    #: 0.6-2.8 m closer on 4 of 8 seeds, and narrowing the estimate (vehicles
+    #: only, mature tracks, a plausibility cap) did not fix it (final review,
+    #: 2026-12-12). Off, the planner judges every mover at constant speed, as
+    #: before the rule. ponytail: a proper tracker with an acceleration state
+    #: would let noisy and ML perception use it too.
+    trust_speed: bool = True
     #: Last speed, smoothed braking rate and samples seen per detection id.
     _speeds: dict[str, float] = field(default_factory=dict)
     _braking: dict[str, float] = field(default_factory=dict)
@@ -735,7 +749,7 @@ class ThreatAssessor:
     ) -> Reaction:
         self._track_braking(detections, dt)
         inp = RuleInput(
-            windows(detections, ego, route, ego_s, centre_m, self._braking), ego, route, ego_s, dt, detections
+            windows(detections, ego, route, ego_s, centre_m, self._braking if self.trust_speed else None), ego, route, ego_s, dt, detections
         )
         # Every rule steps every tick, fired or not: a rule's dwell timers and
         # latches must keep running while another rule is the one reported.

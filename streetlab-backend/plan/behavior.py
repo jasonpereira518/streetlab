@@ -816,12 +816,14 @@ class BehaviorFSM:
     ) -> bool:
         """Room on the ego's route past the box at a stop sign or a signal for
         the whole car plus `EXIT_MARGIN_M`: no vehicle at rest there.
-        Pedestrians are the crossing's and the threat layer's, not this."""
+        Pedestrians are the crossing's and the threat layer's, not this; so
+        is a staged hazard car, which would otherwise hold the ego at its
+        line for as long as it stands (a stalled car: up to 45 s)."""
         if target.kind not in ("stop_sign", "signal"):
             return True
         s_c = route.project(target.position)
         reach = JUNCTION_CLEAR_M * 0.45 + EGO_LENGTH_M + EXIT_MARGIN_M
-        others = [(d.pose.x, d.pose.y, d.speed_mps) for d in detections if d.cls != "pedestrian"]
+        others = [(d.pose.x, d.pose.y, d.speed_mps) for d in detections if d.cls != "pedestrian" and not d.hazard]
         return not exit_blocked(route, s_c, s_c + reach, others)
 
     def _note_own_wait(self, ego: VehicleState, target: ControlPoint) -> None:

@@ -728,3 +728,11 @@ def test_a_dip_in_a_stopping_cars_braking_does_not_bring_it_back(route):
     reach the path."""
     kinds = _crossing_car_run(route, lambda t: 0.6 if 1.0 <= t < 1.3 else 1.5, secs=1.3)
     assert "aeb" not in kinds
+
+
+def test_a_walker_slowing_is_not_read_as_a_car_stopping_for_its_red(route):
+    """The braking-aware window is for vehicles stopping at their line; under
+    noisy-truth a walker's tracked speed read 0.5 m/s^2 of braking on 44% of
+    ticks (final review, 2026-12-12), so its window must not depend on it."""
+    walker = det(EGO_S + 6.0, 8.0, vy=-1.5, heading=-math.pi / 2, cls="pedestrian")
+    assert strip_window(walker, ego_at(4.0), route, EGO_S, braking_mps2=1.5) is not None

@@ -395,3 +395,39 @@ def test_the_ego_gets_past_a_stalled_car_just_beyond_a_junction():
             break
     assert route.signed_gap(spot, ego_s) > 5.0, "never got past the stalled car's spot"
     assert closest > 0.0
+
+
+def _noisy_runner_min_separation(seed: int) -> float:
+    """The grid red-light runner under noisy-truth perception, staged as the
+    sweep stages it: the ego's closest approach to it over 20 s."""
+    kind = "red_light_runner"
+    rng = random.Random(seed * 1000 + sum(map(ord, kind)) % 97)
+    sim = _sim("grid", seed, None, kind)
+    sim._set_mode("noisy-truth")
+    for _ in range(int(rng.uniform(0.0, 40.0) / DT)):
+        sim.step()
+    assert _stage(sim, kind)
+    sep = math.inf
+    for _ in range(int(20.0 / DT)):
+        sim.step()
+        for a in sim._traffic.agents:
+            if a.id.startswith(f"{HAZARD_ID_PREFIX}{kind}_"):
+                sep = min(sep, separation(sim.world.ego, EGO_SIZE, a.state, a.size))
+    return sep
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", [1, 2, 3, 8])
+def test_braking_aware_windows_never_bring_a_noisy_runner_closer(seed, monkeypatch):
+    """Final review (2026-12-12): under noisy-truth the tracked runner read
+    braking it was not doing, its window was dropped as a car stopping for
+    its red, and the ego came closer to it than with the rule off -- on seed
+    3 a clean miss (+0.02 m) became -2.73 m. These are the four seeds that
+    got worse. The rule may never cost the ego separation from a car that
+    does not stop."""
+    with_rule = _noisy_runner_min_separation(seed)
+    import plan.hazard as hazard
+
+    monkeypatch.setattr(hazard, "BRAKING_MIN_MPS2", math.inf)
+    without = _noisy_runner_min_separation(seed)
+    assert with_rule >= without - 0.05, (with_rule, without)
