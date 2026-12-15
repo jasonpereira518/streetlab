@@ -23,10 +23,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Protocol, Sequence
+from typing import Mapping, Protocol, Sequence
 
 from perception.service import MAX_RANGE_M
-from plan.behavior import COMFORT_DECEL_MPS2, stop_ceiling
+from plan.behavior import COMFORT_DECEL_MPS2, MOVING_MPS, stop_ceiling
 from plan.ttc import HAZARD_TTC_S
 from schema import Detection, Maneuver
 from sim.route import Route
@@ -206,12 +206,51 @@ def _crossing_station(
     return s_c, (px - cx) * math.cos(h) + (py - cy) * math.sin(h)
 
 
+#: Opposing: more than 120 degrees off the ego's heading.
+_OPPOSING_COS = -0.5
+_APPROACH_STEP_S = 0.25
+
+
+def _closest_approach_station(
+    det: Detection, route: Route, ego_heading: float, centre_m: float = 0.0
+) -> tuple[float, float] | None:
+    """For a mover coming the other way, `(s, offset)`: the route arc length
+    where its straight-line path over `_CROSSING_HORIZON_S` comes closest to
+    the strip's centre line, and how far off it is there; None for anything
+    else.
+
+    Why: projected to its NEAREST route point, a car driving straight past on
+    the far side of a right turn lands on the curve, where the route's tangent
+    is turned toward it; in that frame it seemed to move sideways into the
+    strip and AEB fired with nothing in the path. Where its path runs closest
+    to the route, the tangent is the one it actually passes along. And a path
+    whose closest point stays outside the strip never enters it, whatever a
+    turned tangent makes of its velocity (dense grid-loop, 2026-12-09).
+    """
+    # ponytail: straight-line extrapolation; a mover turning across the path is
+    # the crossing-station path's job (`_crossing_station`).
+    vx, vy = det.velocity
+    speed = math.hypot(vx, vy)
+    if speed < MOVING_MPS or math.cos(math.atan2(vy, vx) - ego_heading) > _OPPOSING_COS:
+        return None
+    best_s, best_off = None, math.inf
+    for i in range(int(_CROSSING_HORIZON_S / _APPROACH_STEP_S) + 1):
+        t = i * _APPROACH_STEP_S
+        p = (det.pose.x + vx * t, det.pose.y + vy * t)
+        s = route.project(p)
+        off = abs(route.lateral_offset(p, s) - centre_m)
+        if off < best_off:
+            best_s, best_off = s, off
+    return best_s, best_off
+
+
 def strip_window(
     det: Detection,
     ego: VehicleState,
     route: Route,
     ego_s: float,
     centre_m: float = 0.0,
+    braking_mps2: float = 0.0,
 ) -> StripWindow | None:
     """The detection's window in the ego's path, or None if it never matters.
 
@@ -230,12 +269,21 @@ def strip_window(
     steering away from what is in its old lane, and a strip left on the old
     lane would brake for the very thing the manoeuvre is avoiding.
     `offset_m` on the result is relative to this centre.
+
+    `braking_mps2` is how hard the detection is slowing (`ThreatAssessor`
+    estimates it): one braking and still outside the strip, that ordinary
+    braking (`BRAKING_STOP_MPS2`) stops short of it, has no window.
     """
     ds = route.project((det.pose.x, det.pose.y))
     along_off = 0.0
     crossing = _crossing_station(det, route, ego_s, ego.heading)
+    closest = None
     if crossing is not None:
         ds, along_off = crossing
+    else:
+        closest = _closest_approach_station(det, route, ego.heading, centre_m)
+        if closest is not None:
+            ds = closest[0]
     centre_gap = route.signed_gap(ego_s, ds) + along_off
     if centre_gap <= 0.0:
         return None
@@ -256,9 +304,20 @@ def strip_window(
     half_lat = s_ * det.size.length / 2 + c * det.size.width / 2
 
     strip_half = EGO_WIDTH_M / 2 + strip_buffer_m(det.cls) + half_lat
+    if closest is not None and closest[1] >= strip_half:
+        return None  # oncoming, and its path never comes within the strip
     t_in, t_out = _interval_inside(offset, lateral_speed, strip_half)
     if t_out < 0.0:
         return None  # already crossed, or never crosses
+    if (
+        t_in > 0.0
+        and det.cls in BRAKING_CLASSES
+        and braking_mps2 >= BRAKING_MIN_MPS2
+        and det.speed_mps**2 / (2.0 * BRAKING_STOP_MPS2) + BRAKING_SLACK_M < det.speed_mps * t_in
+    ):
+        # Braking to stop short of the path: a car slowing for its red while
+        # the ego turns across its street on the green (dense grid loop).
+        return None
 
     bumper_gap = centre_gap - half_along - EGO_LENGTH_M / 2
     closing = ego.speed_mps - along_speed
@@ -282,6 +341,22 @@ def strip_window(
         offset_m=offset,
         strip_half_m=strip_half,
     )
+
+
+#: Braking-aware windows (`strip_window`): slowing at least this hard counts
+#: as braking, smoothed over this long, and a stop at this rate must fall this
+#: far short of the strip. Judged at ordinary braking, not the rate it shows:
+#: IDM eases off near its line (0.6 m/s^2 for a tick), and judged on that a
+#: truck stopping for its red flickered back into the path and AEB fired
+#: twelve times (dense boulevard, seed 7).
+BRAKING_MIN_MPS2 = 0.5
+BRAKING_TAU_S = 1.0
+BRAKING_STOP_MPS2 = 2.0
+BRAKING_SLACK_M = 1.0
+#: Vehicles only: the case is a car stopping at its line (final review,
+#: 2026-12-12). Judging the stop at the rate shown instead brought back a
+#: truck AEB on dense boulevard seed 7 when the truck eased off near its line.
+BRAKING_CLASSES = frozenset({"car", "truck", "bus", "motorcycle"})
 
 
 def _interval_inside(offset: float, speed: float, half: float) -> tuple[float, float]:
@@ -319,11 +394,12 @@ def windows(
     route: Route,
     ego_s: float,
     centre_m: float = 0.0,
+    braking: Mapping[str, float] | None = None,
 ) -> list[StripWindow]:
     """Strip windows for every detection that has one, computed once per tick."""
     out = []
     for d in detections:
-        w = strip_window(d, ego, route, ego_s, centre_m)
+        w = strip_window(d, ego, route, ego_s, centre_m, (braking or {}).get(d.id, 0.0))
         if w is not None:
             out.append(w)
     return out
@@ -621,10 +697,46 @@ class ThreatAssessor:
     rules: list[Rule] = field(
         default_factory=lambda: [AebRule(), YieldToEntryRule(), PullOverRule()]
     )
+    #: Braking-aware windows need exact detection speeds (ground truth). A
+    #: tracked speed over noisy positions reads braking that is not there:
+    #: under noisy-truth a red-light runner lost its window to it and came
+    #: 0.6-2.8 m closer on 4 of 8 seeds, and narrowing the estimate (vehicles
+    #: only, mature tracks, a plausibility cap) did not fix it (final review,
+    #: 2026-12-12). Off, the planner judges every mover at constant speed, as
+    #: before the rule. ponytail: a proper tracker with an acceleration state
+    #: would let noisy and ML perception use it too.
+    trust_speed: bool = True
+    #: Last speed, smoothed braking rate and samples seen per detection id.
+    _speeds: dict[str, float] = field(default_factory=dict)
+    _braking: dict[str, float] = field(default_factory=dict)
+    _samples: dict[str, int] = field(default_factory=dict)
 
     def reset(self) -> None:
         for r in self.rules:
             r.reset()
+        self._speeds.clear()
+        self._braking.clear()
+        self._samples.clear()
+
+    def _track_braking(self, detections: Sequence[Detection], dt: float) -> None:
+        """How hard each detection is slowing, from its speed tick to tick,
+        smoothed over `BRAKING_TAU_S` -- a plain mean while the track is
+        younger than that, so a car first seen already braking reads as
+        braking at once (it came into range 0.6 s before AEB fired for it,
+        dense grid loop, seed 1). ponytail: a first-order filter on
+        reported speed; a noisy source reads a little braking that is not
+        there, which only drops a window while the stop it implies is still
+        short of the strip -- add a proper tracker if that ever bites."""
+        speeds, braking, samples = {}, {}, {}
+        for d in detections:
+            prev = self._speeds.get(d.id)
+            b = self._braking.get(d.id, 0.0)
+            n = self._samples.get(d.id, 0)
+            if prev is not None and dt > 0.0:
+                n += 1
+                b += ((prev - d.speed_mps) / dt - b) * max(dt / BRAKING_TAU_S, 1.0 / n)
+            speeds[d.id], braking[d.id], samples[d.id] = d.speed_mps, b, n
+        self._speeds, self._braking, self._samples = speeds, braking, samples
 
     def assess(
         self,
@@ -635,8 +747,9 @@ class ThreatAssessor:
         dt: float,
         centre_m: float = 0.0,
     ) -> Reaction:
+        self._track_braking(detections, dt)
         inp = RuleInput(
-            windows(detections, ego, route, ego_s, centre_m), ego, route, ego_s, dt, detections
+            windows(detections, ego, route, ego_s, centre_m, self._braking if self.trust_speed else None), ego, route, ego_s, dt, detections
         )
         # Every rule steps every tick, fired or not: a rule's dwell timers and
         # latches must keep running while another rule is the one reported.

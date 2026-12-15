@@ -253,7 +253,13 @@ interface Wheel {
  * pitch (`setAttitude`) move over them like a sprung body over its wheels.
  * Lamps and beams ride on `mesh`.
  */
+/** Body pitch/roll spring, rad/s: critically damped, settles in ~0.25 s. */
+const ATTITUDE_OMEGA = 18;
+
 export class EgoVehicle {
+  private attitudeSet = false;
+  private pitchRate = 0;
+  private rollRate = 0;
   readonly group: THREE.Group;
   /** The body. The cabin is parented to it; it survives `setSize`. */
   readonly mesh: THREE.Mesh;
@@ -369,9 +375,24 @@ export class EgoVehicle {
    * Subtle body pitch and roll: the nose lifts under throttle and dips under
    * braking (about Z), and the body leans out of a turn (about X).
    */
-  setAttitude(steering: number, accel: number): void {
-    this.mesh.rotation.z = THREE.MathUtils.clamp(accel * 0.012, -0.03, 0.03);
-    this.mesh.rotation.x = THREE.MathUtils.clamp(steering * 0.05, -0.04, 0.04);
+  setAttitude(steering: number, accel: number, dt: number): void {
+    const pitch = THREE.MathUtils.clamp(accel * 0.012, -0.03, 0.03);
+    const roll = THREE.MathUtils.clamp(steering * 0.05, -0.04, 0.04);
+    if (!this.attitudeSet) {
+      this.attitudeSet = true;
+      this.mesh.rotation.z = pitch;
+      this.mesh.rotation.x = roll;
+      return;
+    }
+    // A sprung body: critically damped, ~0.25 s to settle. The pedal law
+    // steps the accel at pull-away, and set straight from it the nose
+    // jumped on the same frame.
+    const h = THREE.MathUtils.clamp(dt, 0, 1 / 30);
+    const w = ATTITUDE_OMEGA;
+    this.pitchRate += (w * w * (pitch - this.mesh.rotation.z) - 2 * w * this.pitchRate) * h;
+    this.rollRate += (w * w * (roll - this.mesh.rotation.x) - 2 * w * this.rollRate) * h;
+    this.mesh.rotation.z += this.pitchRate * h;
+    this.mesh.rotation.x += this.rollRate * h;
   }
 
   /**

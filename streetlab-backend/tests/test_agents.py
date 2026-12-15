@@ -371,3 +371,30 @@ def test_a_bus_at_its_line_waits_for_the_lane_its_tail_will_swing_over():
     ))
     gap, _ = traffic._leader(bus, None, {})
     assert gap <= 0.0, gap
+
+
+def test_a_walker_turning_a_pavement_corner_is_not_held_by_a_car_beside_the_corner():
+    """Dense grid loop, seed 7 (2026-12-09): walkers coming south over a
+    crossing turn east along the pavement at its foot. The ego, mid right
+    turn and 2.4 m west of that corner, read as IN their lane -- measured
+    against the east leg's tangent line at the same arc distance -- so they
+    stopped for it, and it waited for them on the crossing for good."""
+    import math
+
+    from sim.agents import _EGO_SIZE, Agent, _intrusion_gap
+    from sim.route import Route
+    from sim.vehicle import VehicleState
+    from schema import Size
+
+    path = Route([(9.2, 84.0), (9.2, 75.0), (30.0, 75.0)], closed=False)
+    s = path.project((9.2, 76.6))
+    walker = Agent(
+        id="ped", cls="pedestrian", size=Size(length=0.5, width=0.6, height=1.7),
+        state=VehicleState(x=9.2, y=76.6, heading=-math.pi / 2, speed_mps=1.2),
+        route=path, s=s, target_speed_mps=1.4,
+    )
+    ego = VehicleState(x=5.5, y=72.9, heading=math.radians(77.0), speed_mps=0.0)
+    assert _intrusion_gap(walker, ego, _EGO_SIZE) == math.inf
+    # Across the pavement past the corner it is in the way.
+    across = VehicleState(x=12.0, y=75.0, heading=math.pi / 2, speed_mps=0.0)
+    assert _intrusion_gap(walker, across, _EGO_SIZE) < 6.0
