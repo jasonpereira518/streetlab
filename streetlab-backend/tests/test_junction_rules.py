@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 
-from plan.behavior import exit_blocked, queued_behind
+from sim.route import exit_blocked, queued_behind
 from sim.route import Route
 
 

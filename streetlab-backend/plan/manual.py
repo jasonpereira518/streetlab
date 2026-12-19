@@ -12,8 +12,19 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from plan.control import MAX_STEER_RATE_RAD_S
 from sim.vehicle import VehicleState
+
+#: Bound on how fast the commanded steering angle may move, for the driver
+#: and for `plan/control.py`, which imports it from here so that this module
+#: does not depend on the rule-based planner. `BicycleModel`
+#: applies steer instantaneously (`sim/vehicle.py:63`), so without this a lane
+#: change reads as a snap of the wheel. Set above the peak the unmodified
+#: tracker already uses on a real lap: measured 0.728 rad/s peak |dsteer/dt|
+#: over a full Nob Hill lap (junction stops, creeps and re-accelerations
+#: included -- `tests/test_junctions.py`'s `_osm_sim`, 6000 ticks at 60 Hz).
+#: 1.2 rad/s clears that by ~65 %, comfortably above without re-tuning lane
+#: holding -- this bounds a manoeuvre transient, it does not re-tune it.
+MAX_STEER_RATE_RAD_S = 1.2
 
 #: Below this an axis is a resting finger, not an input (also the ladder's deadband).
 DEADBAND = 0.15

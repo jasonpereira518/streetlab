@@ -11,7 +11,6 @@ import math
 from typing import Sequence
 
 from perception.scoring import ScoreResult
-from plan.behavior import BehaviorState
 from schema import HazardReaction, PerceptionMode, RunSummary
 from sim import events
 from sim.route import ControlPoint, Route
@@ -145,7 +144,7 @@ class Scorecard:
                 self._touching.discard(agent.id)
 
     def _overshoot(self, ego, fsm, control_points, route: Route) -> None:
-        if fsm is None or fsm.state is not BehaviorState.STOP:
+        if fsm is None or fsm.state != "stop":
             self._overshoot_counted = None
             return
         target = next((cp for cp in control_points if cp.id == fsm.target_id), None)

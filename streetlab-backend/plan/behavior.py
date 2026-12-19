@@ -25,10 +25,10 @@ from __future__ import annotations
 import math
 from dataclasses import replace, dataclass, field
 from enum import Enum
-from typing import Iterable, Mapping, Sequence
+from typing import Mapping, Sequence
 
 from schema import Detection, SignalState
-from sim.route import ControlPoint, LaneSet, Route
+from sim.route import EXIT_MARGIN_M, ControlPoint, LaneSet, Route, exit_blocked, queued_behind
 from sim.vehicle import VehicleState
 
 #: How far ahead a control point starts to matter at low speed. Comfortably
@@ -199,47 +199,6 @@ LEFT_TURN_SPAN_M = 25.0
 #: `tests/test_control.py`, which pins the relationship, not these values).
 CREEP_MPS = 2.5
 
-#: Queued behind on the same approach: within this heading cosine (about 26
-#: degrees, a queue on a bend) and this far off the front car's centreline
-#: (half a 4 m lane less a car's half-width of slack). Shared with traffic
-#: (`sim/agents.py`), so the ego and traffic never disagree on who can go.
-QUEUE_COS = 0.9
-QUEUE_LATERAL_M = 2.0
-#: Room a car needs past a junction box beyond its own length: a 2 m stopping
-#: margin to whatever it ends up behind.
-EXIT_MARGIN_M = 2.0
-
-
-def queued_behind(ref: tuple[float, float, float], other: tuple[float, float, float]) -> bool:
-    """Whether `other` (x, y, heading) is queued behind `ref` on `ref`'s own
-    approach: behind it, within `WAIT_MAX_M`, facing the same way, in its lane.
-    Such a vehicle cannot go first at a junction, so it is nobody's rival."""
-    x, y, h = ref
-    dx, dy = other[0] - x, other[1] - y
-    back = -(dx * math.cos(h) + dy * math.sin(h))
-    cross = -dx * math.sin(h) + dy * math.cos(h)
-    return (
-        0.0 < back <= WAIT_MAX_M
-        and math.cos(other[2] - h) > QUEUE_COS
-        and abs(cross) < QUEUE_LATERAL_M
-    )
-
-
-def exit_blocked(
-    route: Route, s_from: float, s_to: float, others: Iterable[tuple[float, float, float]]
-) -> bool:
-    """Whether anything (x, y, speed) at rest -- slower than `MOVING_MPS` --
-    sits on `route` between `s_from` and `s_to`, within `QUEUE_LATERAL_M` of
-    it. Measured forward from `s_from`, so a closed route's seam is no edge."""
-    span = s_to - s_from
-    ox, oy = route.point_at(s_from)
-    for x, y, speed in others:
-        if speed >= MOVING_MPS or math.hypot(x - ox, y - oy) > span + 10.0:
-            continue
-        s = route.project((x, y))
-        if 0.0 <= route.signed_gap(s_from, s) <= span and abs(route.lateral_offset((x, y), s)) < QUEUE_LATERAL_M:
-            return True
-    return False
 #: A give-way line (`ControlPoint(kind="yield")`: a yield sign, or a junction
 #: nothing governs entered off its priority road). The ego slows to this by
 #: the line, from which a firm stop takes ~4 m, so traffic that turns up late
