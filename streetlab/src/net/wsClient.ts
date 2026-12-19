@@ -20,7 +20,6 @@ import type {
   Transport,
   TransportHandlers,
 } from './transport';
-import { createMockTransport } from './mockServer';
 
 /** The CLI's own default port — used so `npm run dev` + `streetlab serve`
  * works with no arguments on either side. */
@@ -285,7 +284,11 @@ export async function createTransportFromLocation(
 ): Promise<Transport> {
   const params = new URLSearchParams(search);
 
-  if (params.get('mock') === '1') return createMockTransport();
+  // Loaded on demand: the mock (its city, its sim) is ~100 KB of source that
+  // a visitor on the real backend never runs.
+  const mock = async () => (await import('./mockServer')).createMockTransport();
+
+  if (params.get('mock') === '1') return mock();
 
   if (params.has('backend')) {
     const backend = params.get('backend') ?? '';
@@ -293,7 +296,7 @@ export async function createTransportFromLocation(
       console.warn(
         `[streetlab] ignoring ?backend=${backend} — expected a ws:// or wss:// URL`,
       );
-      return createMockTransport();
+      return mock();
     }
     return createWebSocketTransport({ url: backend });
   }

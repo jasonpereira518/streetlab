@@ -62,8 +62,21 @@ describe('perfMetrics', () => {
   });
 
   describe('watchHealth', () => {
+    // The overlay is what subscribes; polling only runs while it is open.
+    let unsubscribe = () => {};
     beforeEach(() => {
       vi.useFakeTimers();
+      unsubscribe = perfMetrics.subscribe(() => {});
+    });
+    afterEach(() => unsubscribe());
+
+    it('does not poll while nobody is watching', async () => {
+      unsubscribe();
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      perfMetrics.watchHealth('http://127.0.0.1:8765');
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('polls /health and populates backend fields', async () => {

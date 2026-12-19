@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createMockTransport } from './net/mockServer';
 import { createTransportFromLocation } from './net/wsClient';
 import { DRAWER_QUERY, useSimStore } from './store/simStore';
 import { Renderer } from './three/Renderer';
@@ -149,11 +148,13 @@ export default function App() {
   }, [attach]);
 
   const useMock = () => {
-    // Stop the failing WebSocket transport first: left running it would keep
-    // retrying and re-raise its error over the mock.
-    cleanup.current?.();
-    cleanup.current = attach(createMockTransport());
-    setBoot('ready');
+    void import('./net/mockServer').then(({ createMockTransport }) => {
+      // Stop the failing WebSocket transport first: left running it would keep
+      // retrying and re-raise its error over the mock.
+      cleanup.current?.();
+      cleanup.current = attach(createMockTransport());
+      setBoot('ready');
+    });
   };
 
   // Collapsed panels unmount rather than shrink to zero: nothing offscreen
