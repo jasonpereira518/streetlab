@@ -921,6 +921,8 @@ interface WorldParts {
 /** Buildings are merged per square cell this wide (m): frustum culling then
  * skips the ones off screen, and the shadow pass draws only those near the car. */
 const BUILDING_CELL_M = 256;
+/** Roads laid per build step (the build yields to the frame between steps). */
+const ROADS_PER_STEP = 40;
 /** Buildings extruded per slice of the build. */
 const BUILDINGS_PER_STEP = 250;
 
@@ -947,6 +949,7 @@ function* worldSections(scene: SceneDescription, parts: WorldParts): Generator<v
   const kerbReturns = scene.kerb_returns ?? [];
   const crossings = findCrossings(scene.roads, lines);
   const controlled = controlledApproaches(scene, lines, crossings);
+  yield;
 
   /* -------- road surface, kerbs and sidewalks -------- */
 
@@ -979,7 +982,13 @@ function* worldSections(scene: SceneDescription, parts: WorldParts): Generator<v
     return st ? deckFn(st) : ground;
   };
 
-  scene.roads.forEach((road, i) => {
+  yield;
+
+  // Sliced: on Nob Hill this loop was the longest uninterruptible step of
+  // the build (45-65 ms in Node, docs/measurements/2026-11-26-scene-switch.md).
+  for (let i = 0; i < scene.roads.length; i++) {
+    if (i > 0 && i % ROADS_PER_STEP === 0) yield;
+    const road = scene.roads[i];
     const line = lines[i];
     const half = carriagewayHalfWidth(road);
     const surfaces = surfacesByLayer.get(road.layer ?? 0) ?? roadSurfaces;
@@ -995,7 +1004,7 @@ function* worldSections(scene: SceneDescription, parts: WorldParts): Generator<v
     stripe(surface, line, { from: 0, to: line.length }, 0, half * 2, yRoad, col);
     // A tunnel's tarmac lies on its floor, under the hill: seen only from
     // inside, where the camera follows the car. No pavements in a bore.
-    if (road.tunnel) return;
+    if (road.tunnel) continue;
 
     // No arc-length holes any more: where a pavement has to stop is decided by
     // the carriageways it actually meets, not by an interval computed from one
@@ -1015,7 +1024,8 @@ function* worldSections(scene: SceneDescription, parts: WorldParts): Generator<v
       // Kerb face, so the pavement reads as raised rather than painted.
       pavedKerb(paving, line, side * (half + 0.02), yRoad, surfaces);
     }
-  });
+  }
+  yield;
   surface.ground = ground;
   paving.ground = ground;
 
@@ -1402,6 +1412,7 @@ function* worldSections(scene: SceneDescription, parts: WorldParts): Generator<v
     const group = new THREE.Group();
     group.name = 'buildings';
     for (const [key, geos] of cells) {
+      yield; // one merge per step: all of them at once was 10-30 ms
       const merged = mergeGeometries(geos, false);
       for (const g of geos) g.dispose();
       if (!merged) continue;
@@ -1562,7 +1573,10 @@ function buildTerrainMesh(terrain: TerrainField): THREE.Mesh {
     for (let c = 0; c < cols - 1; c++) {
       const a = r * cols + c;
       const twist = Math.abs(heights[a] - heights[a + 1] - heights[a + cols] + heights[a + cols + 1]) / 4;
-      for (const v of [a, a + 1, a + cols, a + cols + 1]) sink[v] = Math.max(sink[v], twist);
+      sink[a] = Math.max(sink[a], twist);
+      sink[a + 1] = Math.max(sink[a + 1], twist);
+      sink[a + cols] = Math.max(sink[a + cols], twist);
+      sink[a + cols + 1] = Math.max(sink[a + cols + 1], twist);
     }
   }
   const pos = new Float32Array(cols * rows * 3);
@@ -1574,7 +1588,10 @@ function buildTerrainMesh(terrain: TerrainField): THREE.Mesh {
       pos[i * 3 + 2] = -(originY + r * cell);
     }
   }
-  const index: number[] = [];
+  // Typed up front rather than grown as a number[]; the same width
+  // `setIndex(number[])` would have picked, 16-bit while every index fits.
+  const index = new (cols * rows > 65535 ? Uint32Array : Uint16Array)((rows - 1) * (cols - 1) * 6);
+  let k = 0;
   for (let r = 0; r < rows - 1; r++) {
     for (let c = 0; c < cols - 1; c++) {
       const a = r * cols + c;
@@ -1582,12 +1599,17 @@ function buildTerrainMesh(terrain: TerrainField): THREE.Mesh {
       const d = a + cols;
       const e = d + 1;
       // Counter-clockwise seen from above, in three.js space (z = -north).
-      index.push(a, b, e, a, e, d);
+      index[k++] = a;
+      index[k++] = b;
+      index[k++] = e;
+      index[k++] = a;
+      index[k++] = e;
+      index[k++] = d;
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setIndex(index);
+  geo.setIndex(new THREE.BufferAttribute(index, 1));
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardNodeMaterial({ color: C.terrain, roughness: 1 });
   const mesh = new THREE.Mesh(geo, mat);
