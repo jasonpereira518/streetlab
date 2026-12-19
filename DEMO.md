@@ -102,6 +102,19 @@ snapping. They grey out while the car is more than 3 m or 45° off its route.
 Only time under Assist or FSD counts toward a run's scorecard. A hint line over the road always shows what the keys do in the current mode, and **On-screen controls** adds gas, brake and steering buttons (on by default on a touch screen). Press **?** for
 the full key list.
 
+## Make room for the road
+
+Each panel folds away from the handle on its edge, and the toolbar's **Focus
+view** button (or **.**) folds all three at once so the road fills the window.
+The app remembers what you folded. Below about 1100 px wide (a tablet) the side
+panels become drawers over the road instead: one open at a time, closed by
+tapping the dimmed road or pressing Escape, and the telemetry cards scroll
+sideways. A phone gets a notice first, with **Continue anyway**.
+
+Set **Lighting** to night in the Params tab to see the lamps glow: the
+traffic lights and the car's own head, tail and brake lights are the only things
+that bloom.
+
 ## Active safety while you drive
 
 StreetLab imitates the active-safety features Tesla documents for its cars

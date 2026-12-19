@@ -126,7 +126,7 @@ export function VehicleStatus() {
     });
     text(ctx, `${Math.round(v.range_km)} km`, barX + barW, barY - 8, {
       size: 9,
-      color: color.textFaint,
+      color: color.textMuted,
       align: 'right',
       baseline: 'bottom',
     });
@@ -134,7 +134,7 @@ export function VehicleStatus() {
 
   return (
     <TelemetryCard title="Vehicle">
-      <canvas ref={ref} />
+      <canvas ref={ref} role="img" aria-label="Vehicle status: tyres and subsystems" />
     </TelemetryCard>
   );
 }

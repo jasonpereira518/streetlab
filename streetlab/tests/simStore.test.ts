@@ -561,3 +561,37 @@ describe('hosted waitlist', () => {
     expect(useSimStore.getState().commandLog).toHaveLength(0);
   });
 });
+
+describe('panel collapse', () => {
+  it('Focus folds every panel, then brings them all back', () => {
+    resetStore();
+    const s = useSimStore.getState;
+    s().togglePanel('telemetry');
+    s().toggleFocus();
+    expect(s().collapsed).toEqual({ scenarios: true, inspector: true, telemetry: true });
+    s().toggleFocus();
+    expect(s().collapsed).toEqual({ scenarios: false, inspector: false, telemetry: false });
+  });
+
+  it('picking an inspector tab or loading a preset unfolds the inspector', () => {
+    resetStore();
+    const s = useSimStore.getState;
+    s().togglePanel('inspector');
+    s().setRightTab('parameters');
+    expect(s().collapsed.inspector).toBe(false);
+    s().togglePanel('inspector');
+    s().loadPreset('any');
+    expect(s().collapsed.inspector).toBe(false);
+    expect(s().rightTab).toBe('run');
+  });
+
+  it('remembers collapse state across reloads', () => {
+    resetStore();
+    useSimStore.getState().togglePanel('scenarios');
+    expect(JSON.parse(localStorage.getItem('streetlab.collapsed')!)).toEqual({
+      scenarios: true,
+      inspector: false,
+      telemetry: false,
+    });
+  });
+});

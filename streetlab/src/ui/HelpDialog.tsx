@@ -20,6 +20,7 @@ export const SHORTCUTS: Array<{ keys: string; does: string }> = [
   { keys: 'Q / E', does: 'Signal left / right. Under Assist or FSD the car changes lane (signal back to return); in Manual or Cruise press again to cancel' },
   { keys: 'Gamepad', does: 'Left stick steers, RT / LT throttle and brake; Y FSD, X Assist, B Cruise, d-pad set speed, LB / RB signal' },
   { keys: 'H', does: 'Headlights on / off' },
+  { keys: '.', does: 'Focus: hide / show every panel' },
   { keys: '?', does: 'Show / hide this help' },
   { keys: 'Esc', does: 'Close help or an open menu' },
 ];
@@ -61,6 +62,8 @@ export function useShortcuts(): void {
         s.resetSim();
       } else if (e.key === 'h' || e.key === 'H') {
         s.setParam('headlights', headlightsOn(s.params) ? 'off' : 'on');
+      } else if (e.key === '.') {
+        s.toggleFocus();
       } else if (e.key === '?') {
         s.setHelpOpen(!s.helpOpen);
       } else if (e.key === 'f' || e.key === 'F') {

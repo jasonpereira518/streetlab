@@ -2,13 +2,13 @@
  * Renders `world_agents` -- ground truth, independent of perception -- as vehicles.
  *
  * Meshes are pooled per detection class and recycled by id, so a scenario that
- * cycles agents in and out does not churn GPU buffers. Poses are damped toward
- * the incoming frame, which hides the 60 Hz -> display-rate mismatch when the
- * renderer runs faster than the simulator.
+ * cycles agents in and out does not churn GPU buffers. Poses are interpolated
+ * on the render timeline's clock (`poseBetween`), the same one the ego, the
+ * detection outlines and the hazard boxes use, so each stays on its car.
  */
 import * as THREE from 'three/webgpu';
-import type { WorldAgent } from '../schema';
-import { dampAngle } from '../units';
+import type { Pose, WorldAgent } from '../schema';
+import { poseBetween } from './renderTimeline';
 import {
   TRAFFIC_STYLES,
   buildVehicleGeometry,
@@ -37,10 +37,6 @@ interface Slot {
   height: number;
   /** The roof light bar, while the vehicle runs lights and siren. */
   lights: { red: THREE.Mesh; blue: THREE.Mesh } | null;
-  /** Damped pose, so agents glide rather than teleport between frames. */
-  x: number;
-  z: number;
-  heading: number;
   seen: boolean;
 }
 
@@ -53,6 +49,7 @@ export class TrafficFleet {
   private readonly lightGeometry = new THREE.BoxGeometry(LIGHT_SIZE.length, LIGHT_SIZE.height, LIGHT_SIZE.width);
   private readonly red = new THREE.MeshBasicNodeMaterial({ color: '#ff1f2d' });
   private readonly blue = new THREE.MeshBasicNodeMaterial({ color: '#1f5bff' });
+  private readonly pose: Pose = { x: 0, y: 0, heading: 0 };
 
   constructor() {
     this.group.name = 'traffic';
@@ -69,11 +66,22 @@ export class TrafficFleet {
     return geo;
   }
 
-  /** `groundFor(heading)` is what a car heading that way stands on (World.groundFor). */
-  update(agents: WorldAgent[], dt: number, groundFor: ((heading: number) => HeightFn | null) | null = null): void {
+  /**
+   * `groundFor(heading)` is what a car heading that way stands on
+   * (World.groundFor). Each agent is drawn `u` of the way from its pose in
+   * `prev` to its pose in `agents`; one missing from `prev` snaps in, and one
+   * missing from `agents` is released. The defaults draw `agents` as given.
+   */
+  update(
+    agents: readonly WorldAgent[],
+    groundFor: ((heading: number) => HeightFn | null) | null = null,
+    prev: readonly WorldAgent[] = agents,
+    u = 1,
+  ): void {
     for (const slot of this.slots.values()) slot.seen = false;
 
-    for (const d of agents) {
+    for (let i = 0; i < agents.length; i++) {
+      const d = agents[i];
       let slot = this.slots.get(d.id);
       if (slot && slot.cls !== d.cls) {
         this.release(d.id, slot);
@@ -101,28 +109,21 @@ export class TrafficFleet {
           cls: d.cls,
           height: d.size.height,
           lights: null,
-          x: d.pose.x,
-          z: -d.pose.y,
-          heading: d.pose.heading,
           seen: true,
         };
         this.slots.set(d.id, slot);
       }
 
-      // Critically-damped follow; at 60 Hz this is visually instantaneous but
-      // removes the stutter when the display runs at 120 Hz.
-      const k = 1 - Math.pow(0.0001, dt);
-      slot.x += (d.pose.x - slot.x) * k;
-      slot.z += (-d.pose.y - slot.z) * k;
-      slot.heading = dampAngle(slot.heading, d.pose.heading, 0.0001, dt);
-      const a = attitudeOn(groundFor?.(slot.heading) ?? null, slot.x, -slot.z, slot.heading, d.size.length, d.size.width);
-      slot.group.position.set(slot.x, a.y, slot.z);
+      const p = poseBetween(prev, d, i, u, this.pose);
+      const a = attitudeOn(groundFor?.(p.heading) ?? null, p.x, p.y, p.heading, d.size.length, d.size.width);
+      slot.group.position.set(p.x, a.y, -p.y);
       slot.group.rotation.order = 'YZX';
-      slot.group.rotation.set(a.roll, slot.heading, a.pitch);
+      slot.group.rotation.set(a.roll, p.heading, a.pitch);
       slot.seen = true;
     }
 
-    for (const [id, slot] of [...this.slots]) {
+    // Deleting the entry being visited is safe in a Map iteration.
+    for (const [id, slot] of this.slots) {
       if (!slot.seen) this.release(id, slot);
     }
   }

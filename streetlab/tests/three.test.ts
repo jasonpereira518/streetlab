@@ -13,6 +13,8 @@ import { HazardOverlay } from '../src/three/hazardOverlay';
 import { PathRibbon } from '../src/three/pathRibbon';
 import { ChaseCamera } from '../src/three/chaseCam';
 import { TrafficFleet } from '../src/three/agents';
+import { RenderTimeline } from '../src/three/renderTimeline';
+import { createShadowBoxes } from '../src/three/shadowBoxes';
 import { CH, applyMainLayers, assignChannel } from '../src/three/layers';
 import { EgoVehicle } from '../src/three/ego';
 import { Polyline, subtractIntervals, worldToThree } from '../src/three/meshBuilder';
@@ -215,13 +217,9 @@ describe('buildWorld', () => {
 
   it('lights the signal head that matches the reported phase', () => {
     const group = world.root.getObjectByName('traffic-lights')!;
-    // Lamp meshes are the ones painted in the three signal colours; poles,
-    // arms, housings and the unlit lenses all use other materials.
-    const LAMP_HEXES = new Set(['e5484d', 'f5a524', '22c55e']);
-    const lamps = group.children.filter((c) => {
-      const mat = (c as THREE.InstancedMesh).material as THREE.MeshBasicNodeMaterial;
-      return Boolean(mat?.color) && LAMP_HEXES.has(mat.color.getHexString());
-    }) as THREE.InstancedMesh[];
+    // One lit-lens mesh per phase colour; poles, arms, housings and the
+    // unlit lenses are separate meshes.
+    const lamps = group.children.filter((c) => c.name.startsWith('signal-lamp-')) as THREE.InstancedMesh[];
     expect(lamps).toHaveLength(3);
     const first = scene.traffic_lights[0];
 
@@ -680,31 +678,86 @@ describe('TrafficFleet', () => {
     for (let i = 0; i < 120; i++) sim.step();
     const frame = sim.frame();
 
-    fleet.update(frame.world_agents, 1 / 60);
+    fleet.update(frame.world_agents);
     expect(fleet.group.children.filter((c) => c.visible)).toHaveLength(3);
     // One draw call per vehicle: the whole car is a single merged mesh.
     expect(drawables(fleet.group)).toHaveLength(3);
 
-    fleet.update(frame.world_agents.slice(0, 1), 1 / 60);
+    fleet.update(frame.world_agents.slice(0, 1));
     expect(fleet.group.children.filter((c) => c.visible)).toHaveLength(1);
 
-    fleet.update(frame.world_agents, 1 / 60);
+    fleet.update(frame.world_agents);
     expect(fleet.group.children.filter((c) => c.visible)).toHaveLength(3);
     fleet.dispose();
   });
 
-  it('converges on the reported pose', () => {
+  it('draws the reported pose', () => {
     const fleet = new TrafficFleet();
     const sim = new MockSim();
     for (let i = 0; i < 120; i++) sim.step();
     const frame = sim.frame();
-    for (let i = 0; i < 30; i++) fleet.update(frame.world_agents, 1 / 60);
+    fleet.update(frame.world_agents);
 
     const holder = fleet.group.children.find((c) => c.visible)!;
     const d = frame.world_agents[0];
     expect(holder.position.x).toBeCloseTo(d.pose.x, 2);
     expect(holder.position.z).toBeCloseTo(-d.pose.y, 2);
     fleet.dispose();
+  });
+});
+
+describe('one clock for traffic and its outlines', () => {
+  it('samples a traffic agent and its detection box to the same interpolated pose', () => {
+    // A car crossing due west (heading flips +pi -> -pi): the short way round
+    // must hold for both. The detection list is in a different order from the
+    // agents', and a second agent arrives in the newer frame.
+    const car = (x: number, heading: number) => ({
+      id: 'veh_1',
+      cls: 'car' as const,
+      pose: { x, y: 2, heading },
+      size: { length: 4.6, width: 1.9, height: 1.46 },
+      speed_mps: 12,
+    });
+    const other = (x: number) => ({ ...car(x, 0), id: 'veh_2', pose: { x, y: -6, heading: 0 } });
+    const frameAt = (t: number, a: ReturnType<typeof car>[]) =>
+      ({
+        t,
+        paused: false,
+        ego: { pose: { x: 0, y: 0, heading: 0 }, speed_mps: 0, accel_mps2: 0, steering_angle: 0 },
+        plan: { polyline: [] },
+        world_agents: a,
+        detections: [...a].reverse().map((w) => ({ ...w, confidence: 1, hazard: false })),
+      }) as unknown as StateUpdate;
+
+    const tl = new RenderTimeline();
+    tl.push(frameAt(1, [car(10, Math.PI - 0.1)]));
+    tl.push(frameAt(1 + 1 / 60, [other(30), car(9.8, -Math.PI + 0.1)]));
+    const s = tl.sampleAt(1 + 1 / 120)!;
+    expect(s.u).toBeCloseTo(0.5, 9);
+
+    const fleet = new TrafficFleet();
+    const scene = new THREE.Scene();
+    const boxes = createShadowBoxes(scene);
+    fleet.update(s.next.world_agents, null, s.prev.world_agents, s.u);
+    boxes.update(s.next.detections, null, s.prev.detections, s.u);
+
+    const cars = fleet.group.children.filter((c) => c.visible);
+    const outlines = scene.getObjectByName('shadow-detections')!.children.filter((c) => c.visible);
+    expect(cars).toHaveLength(2);
+    expect(outlines).toHaveLength(2);
+    // Detections are reversed, so outline 0 is veh_1 and outline 1 is veh_2.
+    const carOf = (x: number) => cars.find((c) => Math.abs(c.position.x - x) < 0.5)!;
+    expect(carOf(9.9).position.x).toBeCloseTo(9.9, 9);
+    expect(outlines[0].position.x).toBeCloseTo(9.9, 9);
+    expect(outlines[0].position.z).toBeCloseTo(carOf(9.9).position.z, 9);
+    // Halfway through the wrap is due west, not due east.
+    expect(Math.cos(carOf(9.9).rotation.y)).toBeCloseTo(-1, 9);
+    expect(outlines[0].rotation.y).toBeCloseTo(carOf(9.9).rotation.y, 9);
+    // The arrival snaps in where it is rather than sliding from anywhere.
+    expect(carOf(30).position.x).toBe(30);
+    expect(outlines[1].position.x).toBe(30);
+    fleet.dispose();
+    boxes.dispose();
   });
 });
 
@@ -854,7 +907,7 @@ describe('TrafficFleet emergency lights', () => {
       size: { length: 4.6, width: 1.9, height: 1.46 },
       speed_mps: 10,
     };
-    fleet.update([agent], 1 / 60);
+    fleet.update([agent]);
     fleet.setEmergency(new Set(['veh_1']), 0.1);
     const red = fleet.group.getObjectByName('emergency-light-red')!;
     const blue = fleet.group.getObjectByName('emergency-light-blue')!;

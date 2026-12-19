@@ -36,6 +36,9 @@ export default defineConfig({
     baseURL: 'http://localhost:1420',
     viewport: { width: 1440, height: 900 },
     trace: 'retain-on-failure',
+    // UI transitions are zeroed under reduced motion (styles.css), so a
+    // layout assertion never races a panel or popover mid-animation.
+    contextOptions: { reducedMotion: 'reduce' },
   },
   projects: [
     {

@@ -113,12 +113,12 @@ export function RadarPolar() {
 
     text(ctx, `${MAX_RANGE} m`, width - 6, 10, {
       size: 8.5,
-      color: color.textFaint,
+      color: color.textMuted,
       align: 'right',
     });
     text(ctx, `${points.length} returns`, 6, 10, {
       size: 8.5,
-      color: color.textFaint,
+      color: color.textMuted,
     });
     if (closing > 0) {
       text(ctx, `${closing} closing`, 6, height - 6, {
@@ -127,11 +127,11 @@ export function RadarPolar() {
         color: color.warn,
       });
     }
-  });
+  }, { animated: true });
 
   return (
     <TelemetryCard title="Radar">
-      <canvas ref={ref} />
+      <canvas ref={ref} role="img" aria-label="Radar: nearby objects around the car" />
     </TelemetryCard>
   );
 }

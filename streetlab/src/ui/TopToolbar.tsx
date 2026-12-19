@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CameraView, CruiseMode, Maneuver, PerceptionMode } from '../schema';
 import { useFrameValue } from '../store/hooks';
+import { arrowNav } from './arrowNav';
 import { hasPipeline, useSimStore } from '../store/simStore';
 import { formatClock, formatKm, formatTtc, MPH_TO_MPS, toMph } from '../units';
 import {
@@ -15,6 +16,7 @@ import {
   CameraIcon,
   ChevronDownIcon,
   EyeIcon,
+  FocusIcon,
   HelpIcon,
   PauseIcon,
   PlayIcon,
@@ -78,7 +80,9 @@ export function TopToolbar() {
   const status = useSimStore((s) => s.status);
   const sourceLabel = useSimStore((s) => s.sourceLabel);
   const cameraView = useSimStore((s) => s.cameraView);
-  const perception = useSimStore((s) => s.perception);
+  // The boolean, not the stats object: the toolbar only needs to know a
+  // pipeline exists, and the stats change every tick while one runs.
+  const mlAvailable = useSimStore((s) => hasPipeline(s.perception));
   const perceptionMode = useSimStore((s) => s.perceptionMode);
   const scenarioName = useSimStore(
     (s) => s.catalog.find((c) => c.id === s.activeScenarioId)?.name ?? s.scene?.name ?? '—',
@@ -94,6 +98,8 @@ export function TopToolbar() {
   const togglePerfOverlay = useSimStore((s) => s.togglePerfOverlay);
   const helpOpen = useSimStore((s) => s.helpOpen);
   const setHelpOpen = useSimStore((s) => s.setHelpOpen);
+  const focused = useSimStore((s) => Object.values(s.collapsed).every(Boolean));
+  const toggleFocus = useSimStore((s) => s.toggleFocus);
 
   // A magnitude: reversing reads as "3 mph" with an R, not "-3".
   const mph = useFrameValue((f) => Math.round(toMph(Math.abs(f.ego.speed_mps))), 12);
@@ -128,7 +134,7 @@ export function TopToolbar() {
   return (
     <header className="toolbar">
       <div className="toolbar-group toolbar-group--left">
-        <div className="brand">
+        <div className="brand" title={scenarioName}>
           <BrandMark />
           <div className="brand-text">
             <span className="brand-name">StreetLab</span>
@@ -180,20 +186,7 @@ export function TopToolbar() {
           })}
         </div>
 
-        {holdsSetSpeed && (
-          <div className="set-speed" aria-label="Set speed">
-            <button type="button" onClick={() => nudgeSetSpeed(-5 * MPH_TO_MPS)} aria-label="Lower set speed">
-              −
-            </button>
-            <span className="readout-value" data-testid="set-speed">{setMph ?? '—'}</span>
-            <span className="readout-unit">set</span>
-            <button type="button" onClick={() => nudgeSetSpeed(5 * MPH_TO_MPS)} aria-label="Raise set speed">
-              +
-            </button>
-          </div>
-        )}
-
-        <div className="readout">
+        <div className="readout readout--speed">
           <span className="readout-value">{mph ?? '—'}</span>
           <span className="readout-unit">{reversing ? 'mph · R' : 'mph'}</span>
         </div>
@@ -205,7 +198,10 @@ export function TopToolbar() {
         >
           <span className="readout-value">{tripLeft ?? '—'}</span>
           <span className="readout-unit">
-            {tripClosed ? `km · lap ${tripLap ?? 1}` : `km · ETA ${tripEta ?? '—'}`}
+            km
+            <span className="readout-extra">
+              {tripClosed ? ` · lap ${tripLap ?? 1}` : ` · ETA ${tripEta ?? '—'}`}
+            </span>
           </span>
         </div>
 
@@ -230,13 +226,31 @@ export function TopToolbar() {
             {reaction ? ` · ${reaction}` : ''}
           </span>
         </div>
+        {/* A fixed slot, so the cluster mounting does not shove its neighbours;
+            last, so in FSD the empty slot reads as spacing. */}
+        <div className="set-speed-slot">
+          {holdsSetSpeed && (
+            <div className="set-speed" aria-label="Set speed">
+              <button type="button" onClick={() => nudgeSetSpeed(-5 * MPH_TO_MPS)} aria-label="Lower set speed">
+                −
+              </button>
+              <span className="readout-value" data-testid="set-speed">{setMph ?? '—'}</span>
+              <span className="readout-unit">set</span>
+              <button type="button" onClick={() => nudgeSetSpeed(5 * MPH_TO_MPS)} aria-label="Raise set speed">
+                +
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="toolbar-group toolbar-group--right">
         <span className={`link-chip link-chip--${status}`} title={`Source: ${sourceLabel}`}>
-          {status === 'connecting' || status === 'reconnecting'
-            ? 'Connecting to backend…'
-            : sourceLabel}
+          <span className="link-chip-label">
+            {status === 'connecting' || status === 'reconnecting'
+              ? 'Connecting to backend…'
+              : sourceLabel}
+          </span>
         </span>
         <IconButton
           label="Toggle performance overlay"
@@ -248,9 +262,17 @@ export function TopToolbar() {
         <CameraMenu view={cameraView} onSelect={setCameraView} />
         <PerceptionMenu
           mode={perceptionMode}
-          mlAvailable={hasPipeline(perception)}
+          mlAvailable={mlAvailable}
           onSelect={setPerceptionMode}
         />
+        <IconButton
+          label="Focus view"
+          title="Hide or show every panel (.)"
+          active={focused}
+          onClick={toggleFocus}
+        >
+          <FocusIcon />
+        </IconButton>
         <IconButton
           label="Help and shortcuts"
           title="Help and shortcuts (?)"
@@ -306,17 +328,18 @@ function CameraMenu({
         title="Camera view"
       >
         <CameraIcon />
-        <span>{CAMERA_LABELS[view]}</span>
+        <span className="menu-label">{CAMERA_LABELS[view]}</span>
         <ChevronDownIcon size={14} />
       </button>
       {open && (
-        <div className="menu-list" role="menu">
+        <div className="menu-list" role="menu" onKeyDown={(e) => arrowNav(e, 'vertical')}>
           {(Object.keys(CAMERA_LABELS) as CameraView[]).map((v) => (
             <button
               key={v}
               type="button"
               role="menuitemradio"
               aria-checked={v === view}
+              autoFocus={v === view}
               className={`menu-item${v === view ? ' is-active' : ''}`}
               onClick={() => {
                 onSelect(v);
@@ -383,18 +406,19 @@ function PerceptionMenu({
         title="Perception source"
       >
         <EyeIcon />
-        <span>{PERCEPTION_LABELS[mode]}</span>
+        <span className="menu-label">{PERCEPTION_LABELS[mode]}</span>
         {mode === 'ml' && <span className="tbadge tbadge--warn"> Experimental</span>}
         <ChevronDownIcon size={14} />
       </button>
       {open && (
-        <div className="menu-list" role="menu">
+        <div className="menu-list" role="menu" onKeyDown={(e) => arrowNav(e, 'vertical')}>
           {(Object.keys(PERCEPTION_LABELS) as PerceptionMode[]).map((m) => (
             <button
               key={m}
               type="button"
               role="menuitemradio"
               aria-checked={m === mode}
+              autoFocus={m === mode}
               className={`menu-item${m === mode ? ' is-active' : ''}`}
               disabled={m === 'ml' && !mlAvailable}
               title={

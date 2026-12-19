@@ -9,8 +9,9 @@
  */
 import * as THREE from 'three/webgpu';
 import { float, min, smoothstep, time, uniform, uv } from 'three/tsl';
-import type { Detection } from '../schema';
+import type { Detection, Pose } from '../schema';
 import { clamp } from '../units';
+import { poseBetween } from './renderTimeline';
 import { hazardLabelTexture } from './labels';
 import { CH } from './layers';
 import type { HeightFn } from './terrain';
@@ -48,6 +49,7 @@ export class HazardOverlay {
   >();
   private labelScale = 1;
   private showLabels = true;
+  private readonly pose: Pose = { x: 0, y: 0, heading: 0 };
 
   constructor() {
     this.group.name = 'hazards';
@@ -140,26 +142,35 @@ export class HazardOverlay {
 
   /**
    * Point the overlay at the current frame's hazards. `camera` is needed to
-   * keep label size constant on screen.
+   * keep label size constant on screen. `prev` and `u` interpolate each box
+   * as `TrafficFleet.update` does its car.
    */
-  update(detections: Detection[], camera: THREE.PerspectiveCamera, ground: HeightFn | null = null): void {
-    const hazards = detections.filter((d) => d.hazard).slice(0, MAX_HAZARDS);
-
+  update(
+    detections: Detection[],
+    camera: THREE.PerspectiveCamera,
+    ground: HeightFn | null = null,
+    prev: Detection[] = detections,
+    u = 1,
+  ): void {
     // Vertical half-extent of the view frustum at unit distance.
     const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360);
 
-    hazards.forEach((d, i) => {
-      const slot = this.slotAt(i);
-      const x = d.pose.x;
-      const z = -d.pose.y;
-      const g = ground ? ground(d.pose.x, d.pose.y) : 0;
+    let i = 0;
+    for (let j = 0; j < detections.length && i < MAX_HAZARDS; j++) {
+      const d = detections[j];
+      if (!d.hazard) continue;
+      const slot = this.slotAt(i++);
+      const p = poseBetween(prev, d, j, u, this.pose);
+      const x = p.x;
+      const z = -p.y;
+      const g = ground ? ground(p.x, p.y) : 0;
 
       // Boxes are padded slightly so they read as an annotation around the
       // vehicle rather than coplanar with its bodywork.
       const pad = 0.18;
       slot.box.visible = true;
       slot.box.position.set(x, g + d.size.height / 2, z);
-      slot.box.rotation.y = d.pose.heading;
+      slot.box.rotation.y = p.heading;
       slot.box.scale.set(
         d.size.length + pad * 2,
         d.size.height + pad,
@@ -191,9 +202,9 @@ export class HazardOverlay {
       );
       slot.sprite.scale.set(worldH * slot.aspect, worldH, 1);
       slot.sprite.visible = this.showLabels;
-    });
+    }
 
-    for (let i = hazards.length; i < this.slots.length; i++) {
+    for (; i < this.slots.length; i++) {
       this.slots[i].box.visible = false;
       this.slots[i].sprite.visible = false;
     }

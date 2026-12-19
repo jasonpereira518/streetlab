@@ -54,7 +54,7 @@ function build() {
   assignChannel(radar, CH.OVERLAY);
   assignChannel(ribbon.mesh, CH.OVERLAY);
 
-  fleet.update(frame.world_agents, 1 / 60);
+  fleet.update(frame.world_agents);
   // Force pooled overlay objects into existence: a hazard and a shadow box.
   hazards.update(
     frame.detections.map((d) => ({ ...d, hazard: true, hazard_label: 'x' })),
