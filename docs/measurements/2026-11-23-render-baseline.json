@@ -1,0 +1,415 @@
+{
+  "commit": "04789ba",
+  "date": "2026-11-23T05:45:09.465Z",
+  "uptime": {
+    "start": "0:45  up 4 days,  2:36, 1 user, load averages: 11.50 13.44 10.91",
+    "end": "1:00  up 4 days,  2:51, 1 user, load averages: 143.66 79.32 41.51"
+  },
+  "options": {
+    "dpr": "1,2",
+    "runs": "3",
+    "out": "../docs/measurements/2026-11-23-render-baseline.json",
+    "uncapped": false,
+    "headed": false,
+    "scale": "1",
+    "port": "4173",
+    "channel": "chrome",
+    "launchArgs": [
+      "--enable-unsafe-webgpu",
+      "--enable-features=Vulkan,WebGPU",
+      "--use-angle=default"
+    ]
+  },
+  "runs": [
+    {
+      "dpr": 1,
+      "run": 1,
+      "backend": "WebGPU",
+      "adapter": "apple metal-3",
+      "scenario": "Load Nob Hill",
+      "segments": {
+        "chase": {
+          "frames": 3598,
+          "fps": 60,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 50.1,
+          "over25": 1,
+          "over50": 1,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 91
+        },
+        "cockpit": {
+          "frames": 1799,
+          "fps": 60,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 33.4,
+          "over25": 1,
+          "over50": 0,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 61
+        },
+        "night": {
+          "frames": 1801,
+          "fps": 60,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "over25": 0,
+          "over50": 0,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 130
+        },
+        "switch": {
+          "frames": 857,
+          "fps": 57.1,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 733.3,
+          "over25": 3,
+          "over50": 1,
+          "longTasks": 2,
+          "longTaskMs": 747,
+          "longTaskMax": 551,
+          "draws": 75
+        }
+      }
+    },
+    {
+      "dpr": 1,
+      "run": 2,
+      "backend": "WebGPU",
+      "adapter": "apple metal-3",
+      "scenario": "Load Nob Hill",
+      "segments": {
+        "chase": {
+          "frames": 3592,
+          "fps": 59.9,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 166.6,
+          "over25": 1,
+          "over50": 1,
+          "longTasks": 1,
+          "longTaskMs": 164,
+          "longTaskMax": 164,
+          "draws": 86
+        },
+        "cockpit": {
+          "frames": 1801,
+          "fps": 60,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 16.8,
+          "over25": 0,
+          "over50": 0,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 76
+        },
+        "night": {
+          "frames": 1788,
+          "fps": 59.6,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 216.6,
+          "over25": 2,
+          "over50": 2,
+          "longTasks": 2,
+          "longTaskMs": 295,
+          "longTaskMax": 227,
+          "draws": 117
+        },
+        "switch": {
+          "frames": 849,
+          "fps": 56.6,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 916.7,
+          "over25": 3,
+          "over50": 2,
+          "longTasks": 3,
+          "longTaskMs": 993,
+          "longTaskMax": 731,
+          "draws": 74
+        }
+      }
+    },
+    {
+      "dpr": 1,
+      "run": 3,
+      "backend": "WebGPU",
+      "adapter": "apple metal-3",
+      "scenario": "Load Nob Hill",
+      "segments": {
+        "chase": {
+          "frames": 3573,
+          "fps": 59.6,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 166.8,
+          "over25": 13,
+          "over50": 3,
+          "longTasks": 3,
+          "longTaskMs": 274,
+          "longTaskMax": 148,
+          "draws": 84
+        },
+        "cockpit": {
+          "frames": 1801,
+          "fps": 60,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 33.4,
+          "over25": 1,
+          "over50": 0,
+          "longTasks": 1,
+          "longTaskMs": 52,
+          "longTaskMax": 52,
+          "draws": 68
+        },
+        "night": {
+          "frames": 1695,
+          "fps": 56.5,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 33.3,
+          "max": 1166.6,
+          "over25": 24,
+          "over50": 6,
+          "longTasks": 7,
+          "longTaskMs": 1680,
+          "longTaskMax": 1155,
+          "draws": 68
+        },
+        "switch": {
+          "frames": 828,
+          "fps": 55.2,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 1233.3,
+          "over25": 3,
+          "over50": 1,
+          "longTasks": 2,
+          "longTaskMs": 1257,
+          "longTaskMax": 1073,
+          "draws": 75
+        }
+      }
+    },
+    {
+      "dpr": 2,
+      "run": 1,
+      "backend": "WebGPU",
+      "adapter": "apple metal-3",
+      "scenario": "Load Nob Hill",
+      "segments": {
+        "chase": {
+          "frames": 3594,
+          "fps": 59.9,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 33.3,
+          "over25": 7,
+          "over50": 0,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 84
+        },
+        "cockpit": {
+          "frames": 1797,
+          "fps": 59.9,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 83.3,
+          "over25": 1,
+          "over50": 1,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 56
+        },
+        "night": {
+          "frames": 1800,
+          "fps": 60,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 33.4,
+          "over25": 1,
+          "over50": 0,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 120
+        },
+        "switch": {
+          "frames": 836,
+          "fps": 55.7,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 933.4,
+          "over25": 4,
+          "over50": 3,
+          "longTasks": 2,
+          "longTaskMs": 955,
+          "longTaskMax": 761,
+          "draws": 75
+        }
+      }
+    },
+    {
+      "dpr": 2,
+      "run": 2,
+      "backend": "WebGPU",
+      "adapter": "apple metal-3",
+      "scenario": "Load Nob Hill",
+      "segments": {
+        "chase": {
+          "frames": 3538,
+          "fps": 59,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 300,
+          "over25": 17,
+          "over50": 8,
+          "longTasks": 6,
+          "longTaskMs": 547,
+          "longTaskMax": 132,
+          "draws": 87
+        },
+        "cockpit": {
+          "frames": 1766,
+          "fps": 58.9,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 383.4,
+          "over25": 5,
+          "over50": 3,
+          "longTasks": 4,
+          "longTaskMs": 591,
+          "longTaskMax": 380,
+          "draws": 64
+        },
+        "night": {
+          "frames": 1778,
+          "fps": 59.3,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 150,
+          "over25": 5,
+          "over50": 3,
+          "longTasks": 2,
+          "longTaskMs": 312,
+          "longTaskMax": 162,
+          "draws": 128
+        },
+        "switch": {
+          "frames": 815,
+          "fps": 54.3,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 1483.3,
+          "over25": 2,
+          "over50": 1,
+          "longTasks": 2,
+          "longTaskMs": 1469,
+          "longTaskMax": 1282,
+          "draws": 75
+        }
+      }
+    },
+    {
+      "dpr": 2,
+      "run": 3,
+      "backend": "WebGPU",
+      "adapter": "apple metal-3",
+      "scenario": "Load Nob Hill",
+      "segments": {
+        "chase": {
+          "frames": 3486,
+          "fps": 58.1,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 466.7,
+          "over25": 24,
+          "over50": 9,
+          "longTasks": 8,
+          "longTaskMs": 1205,
+          "longTaskMax": 298,
+          "draws": 87
+        },
+        "cockpit": {
+          "frames": 1786,
+          "fps": 59.5,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 266.7,
+          "over25": 1,
+          "over50": 1,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longTaskMax": 0,
+          "draws": 101
+        },
+        "night": {
+          "frames": 1653,
+          "fps": 55.1,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 50,
+          "max": 383.2,
+          "over25": 27,
+          "over50": 14,
+          "longTasks": 14,
+          "longTaskMs": 2183,
+          "longTaskMax": 378,
+          "draws": 125
+        },
+        "switch": {
+          "frames": 764,
+          "fps": 50.9,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 33.3,
+          "max": 2016.6,
+          "over25": 8,
+          "over50": 4,
+          "longTasks": 4,
+          "longTaskMs": 2218,
+          "longTaskMax": 1595,
+          "draws": 75
+        }
+      }
+    }
+  ]
+}

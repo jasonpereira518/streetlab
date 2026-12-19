@@ -812,3 +812,53 @@ def test_a_cut_in_inside_the_standstill_gap_keeps_full_braking(built, limits, ct
     lead = stopped_lead_at(route, s, 4.0, speed=4.8)
     result = CenterlineFollower().plan(ego, route, [lead], limits, ctx)
     assert result.accel_mps2 == pytest.approx(-_MAX_DECEL_MPS2)
+
+
+# -- pull-away ramp (driving-fixes, Fix 5) ----------------------------------- #
+
+
+def test_pull_away_ramps_the_accel():
+    """The speed law has no slew: at stop -> creep the accel went from about
+    -0.1 to +2.1 m/s^2 in one tick, and again at creep -> cruise. Those two
+    moments only are ramped."""
+    import numpy as np
+
+    from evaluation.driving_metrics import make_sim, record
+    from plan.control import PULLAWAY_JERK_MPS3
+
+    sim = make_sim("grid", None, seed=7)
+    run = record(sim, 150.0, "g")
+    found = 0
+    for i in range(1, len(run.state)):
+        if (run.state[i - 1], run.state[i]) in (("stop", "creep"), ("creep", "cruise")):
+            found += 1
+            rise = np.diff(run.accel[i - 1 : i + 60]).max()
+            assert rise <= PULLAWAY_JERK_MPS3 * sim.dt + 1e-6, (run.t[i], run.state[i], rise)
+    assert found
+
+
+def test_pull_away_never_delays_a_brake(built, limits):
+    """Only rises are capped: a car pulling away that suddenly needs to brake
+    gets the full law, the same tick."""
+    from plan.control import PULLAWAY_S
+    from schema import Detection, Pose, Size
+
+    route = built.ego_route
+    s = straight_s(route)
+    x, y = route.point_at(s)
+    h = route.heading_at(s)
+    ego = VehicleState(x=x, y=y, heading=h, speed_mps=2.0, accel_mps2=1.0)
+    lx, ly = route.point_at(s + 8.0)
+    lead = Detection(
+        id="lead", cls="car", pose=Pose(x=lx, y=ly, heading=h),
+        size=Size(length=4.6, width=1.9, height=1.45), velocity=(0.0, 0.0),
+        speed_mps=0.0, confidence=1.0, hazard=False, hazard_label=None,
+        ttc_s=None, lane_offset=None, emergency=False,
+    )
+    ctx = PlanContext(t=0.0, dt=1 / 60)
+    free = CenterlineFollower().plan(ego, route, [lead], limits, ctx)
+    pulling = CenterlineFollower()
+    pulling._pullaway_left_s = PULLAWAY_S
+    held = pulling.plan(ego, route, [lead], limits, ctx)
+    assert free.accel_mps2 < 1.0
+    assert held.accel_mps2 == free.accel_mps2

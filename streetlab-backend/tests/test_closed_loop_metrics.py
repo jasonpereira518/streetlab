@@ -22,6 +22,7 @@ from evaluation.driving_metrics import (
     perception_staleness,
     route_progress_m,
     time_gaps,
+    traffic_box_stall_s,
 )
 
 DT = 0.1
@@ -94,6 +95,34 @@ def test_a_second_contact_with_the_same_car_after_separating_counts_again():
 
 def test_no_recorded_poses_means_no_collisions_not_a_crash():
     assert collisions(run()) == 0
+
+
+def test_a_car_crossing_on_the_deck_above_is_not_a_collision():
+    """Dense boulevard, seed 7 (2026-12-09): the ego on Larkin under Bush St's
+    deck and a car crossing on the deck overlapped by 0.05 m in plan."""
+    class Deck:
+        def apart(self, a, b):
+            return abs(math.cos(a.heading - b.heading)) < 0.5
+
+    boxes = ((box("a", 0.0, 0.0, heading=math.pi / 2),),)
+    r = run(1, ego_x=np.zeros(1), ego_y=np.zeros(1), ego_heading=np.zeros(1), agent_boxes=boxes)
+    assert collisions(r) == 1
+    assert collisions(r, levels=Deck()) == 0
+
+
+def test_a_walker_waiting_at_a_crossing_inside_the_box_radius_is_not_a_box_stall():
+    """Dense grid loop, seed 1 (2026-12-09): a walker waiting 5.7 s at the
+    kerb end of a crosswalk, 7.6 m from the junction's centre, read as
+    traffic parked in the box."""
+    n = 80  # 8 s
+    frames = tuple(
+        (AgentBox("ped", 5.0, 5.0, 0.0, 0.5, 0.5, "pedestrian"), AgentBox("car", 30.0, 0.0, 0.0, 4.5, 1.9, "car"))
+        for _ in range(n)
+    )
+    speeds = tuple({"ped": 0.0, "car": 0.0} for _ in range(n))
+    r = run(n, agent_boxes=frames, agent_speed=speeds)
+    assert traffic_box_stall_s(r, [((0.0, 0.0), 8.2)]) == 0.0
+    assert traffic_box_stall_s(r, [((30.0, 0.0), 8.2)]) == pytest.approx(n * DT)
 
 
 def test_a_near_miss_is_not_a_collision():

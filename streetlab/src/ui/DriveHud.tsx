@@ -7,19 +7,24 @@
  * (`pressVirtual`), so touch and mouse get the keyboard's exact feel; they
  * show by default on a touch screen and behind a toggle elsewhere.
  */
-import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { pressVirtual, releaseVirtual, type Control } from '../input/driveKeys';
 import type { CruiseMode } from '../schema';
 import { useFrameValue } from '../store/hooks';
 import { useSimStore } from '../store/simStore';
+import { GamepadIcon } from './Icons';
 import { blindSpots } from './warnings';
 
+/** One line each; the rest of the keys live in Help (?). */
 export const DRIVE_HINTS: Record<CruiseMode, string> = {
-  off: 'W gas · S brake (hold at a stop to reverse) · A/D steer · Q/E signal · F FSD',
-  cruise: 'A/D steer · W faster · S take over · Q/E signal · [ ] set speed · L Assist',
-  autosteer: 'Steer or brake to take over · Q/E change lane · [ ] set speed',
-  fsd: 'Steer or brake to take over · Q/E change lane · F to drive yourself',
+  off: 'W gas · S brake · A/D steer · F for FSD',
+  cruise: 'A/D steer · [ ] set speed · S to take over',
+  autosteer: 'Q/E change lane · [ ] set speed · steer to take over',
+  fsd: 'Steer or brake to take over · F to drive yourself',
 };
+
+/** The hint dims this long after the mode (or gear) last changed. */
+const HINT_FADE_MS = 4000;
 
 function coarsePointer(): boolean {
   try {
@@ -64,43 +69,57 @@ export function DriveHud() {
   }, 10);
   const toggleDriveMode = useSimStore((s) => s.toggleDriveMode);
   const [pad, setPad] = useState(coarsePointer);
+  const [faded, setFaded] = useState(false);
+  useEffect(() => {
+    setFaded(false);
+    const t = setTimeout(() => setFaded(true), HINT_FADE_MS);
+    return () => clearTimeout(t);
+  }, [mode, reversing]);
   if (!mode) return null;
   const [left, right] = (spots ?? '|').split('|');
   return (
-    <div className="drive-hud">
-      {(left || right) && (
-        <div className="blind-spots" role="status" aria-label="Blind spot">
-          {left && <span className={`blind-spot${left.endsWith('!') ? ' blind-spot--warn' : ''}`}>◀ Blind spot</span>}
-          {right && <span className={`blind-spot blind-spot--right${right.endsWith('!') ? ' blind-spot--warn' : ''}`}>Blind spot ▶</span>}
-        </div>
-      )}
-      <p className="drive-hint" data-testid="drive-hint">
+    <>
+      <div className="drive-hud">
+        {(left || right) && (
+          <div className="blind-spots" role="status" aria-label="Blind spot">
+            {left && <span className={`blind-spot${left.endsWith('!') ? ' blind-spot--warn' : ''}`}>◀ Blind spot</span>}
+            {right && <span className={`blind-spot blind-spot--right${right.endsWith('!') ? ' blind-spot--warn' : ''}`}>Blind spot ▶</span>}
+          </div>
+        )}
+        {pad && (
+          <div className="drive-pad" aria-label="On-screen driving controls">
+            <div className="drive-pad-group">
+              <HoldButton control="left" label="Steer left" className="drive-pad-btn--steer" />
+              <HoldButton control="right" label="Steer right" className="drive-pad-btn--steer" />
+            </div>
+            <button type="button" className="drive-pad-btn drive-pad-btn--mode" onClick={() => toggleDriveMode('fsd')}>
+              {mode === 'fsd' ? 'Take over' : 'FSD'}
+            </button>
+            <div className="drive-pad-group">
+              <HoldButton control="brake" label="Brake" className="drive-pad-btn--brake" />
+              <HoldButton control="throttle" label="Gas" className="drive-pad-btn--gas" />
+            </div>
+          </div>
+        )}
+      </div>
+      <p
+        className={`drive-hint${faded ? ' is-faded' : ''}`}
+        data-testid="drive-hint"
+        title={DRIVE_HINTS[mode]}
+      >
         {reversing && <span className="drive-gear">R</span>}
-        {DRIVE_HINTS[mode]}
+        <span className="drive-hint-text">{DRIVE_HINTS[mode]}</span>
         <button
           type="button"
           className="drive-pad-toggle"
           aria-pressed={pad}
+          aria-label="On-screen controls"
+          title="On-screen controls"
           onClick={() => setPad((p) => !p)}
         >
-          On-screen controls
+          <GamepadIcon size={15} />
         </button>
       </p>
-      {pad && (
-        <div className="drive-pad" aria-label="On-screen driving controls">
-          <div className="drive-pad-group">
-            <HoldButton control="left" label="Steer left" className="drive-pad-btn--steer" />
-            <HoldButton control="right" label="Steer right" className="drive-pad-btn--steer" />
-          </div>
-          <button type="button" className="drive-pad-btn drive-pad-btn--mode" onClick={() => toggleDriveMode('fsd')}>
-            {mode === 'fsd' ? 'Take over' : 'FSD'}
-          </button>
-          <div className="drive-pad-group">
-            <HoldButton control="brake" label="Brake" className="drive-pad-btn--brake" />
-            <HoldButton control="throttle" label="Gas" className="drive-pad-btn--gas" />
-          </div>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

@@ -17,6 +17,7 @@ import { color as tokens } from '../ui/theme';
 import type { HeightFn } from './terrain';
 
 const MAX_POINTS = 192;
+const WHITE = new THREE.Color('#FFFFFF');
 /**
  * Height above the carriageway.
  *
@@ -54,6 +55,8 @@ export class PathRibbon {
   private readonly positions: Float32Array;
   private readonly uvs: Float32Array;
   private readonly opacity = uniform(0.55);
+  /** Last manoeuvre `setIntent` coloured for; the sentinel forces the first call through. */
+  private intent: string | null | undefined = '\u0000';
   private readonly baseColor = uniform(new THREE.Color(tokens.plan));
   private readonly pulseColor = uniform(new THREE.Color('#8FC2FF'));
   private lastCount = 0;
@@ -125,10 +128,14 @@ export class PathRibbon {
 
   /** Tint the ribbon to match the live manoeuvre (stop / yield / cruise…). */
   setIntent(maneuver: Maneuver | string | null | undefined): void {
-    const hex = INTENT_COLORS[maneuver ?? 'keep_lane'] ?? tokens.plan;
-    this.baseColor.value.set(hex);
-    // A lighter pulse sibling so the flow still reads against the base.
-    this.pulseColor.value.set(hex).lerp(new THREE.Color('#FFFFFF'), 0.45);
+    // Called every display frame; the colours only change with the manoeuvre.
+    if (maneuver !== this.intent) {
+      this.intent = maneuver;
+      const hex = INTENT_COLORS[maneuver ?? 'keep_lane'] ?? tokens.plan;
+      this.baseColor.value.set(hex);
+      // A lighter pulse sibling so the flow still reads against the base.
+      this.pulseColor.value.set(hex).lerp(WHITE, 0.45);
+    }
     const stopping = maneuver === 'stop' || maneuver === 'arrived' || maneuver === 'yield';
     this.opacity.value = stopping ? 0.72 : 0.55;
   }

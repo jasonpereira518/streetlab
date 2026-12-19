@@ -97,16 +97,16 @@ export function SteeringWheel() {
     text(ctx, dir, cx, height - 12, {
       size: 8.5,
       weight: 600,
-      color: color.textFaint,
+      color: color.textMuted,
       align: 'center',
       baseline: 'top',
       tracking: 0.4,
     });
 
-    text(ctx, 'L', 8, cy, { size: 9, color: color.textFaint, baseline: 'middle' });
+    text(ctx, 'L', 8, cy, { size: 9, color: color.textMuted, baseline: 'middle' });
     text(ctx, 'R', width - 8, cy, {
       size: 9,
-      color: color.textFaint,
+      color: color.textMuted,
       align: 'right',
       baseline: 'middle',
     });
@@ -114,7 +114,7 @@ export function SteeringWheel() {
 
   return (
     <TelemetryCard title="Steering">
-      <canvas ref={ref} />
+      <canvas ref={ref} role="img" aria-label="Steering wheel angle" />
     </TelemetryCard>
   );
 }

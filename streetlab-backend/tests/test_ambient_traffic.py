@@ -263,3 +263,113 @@ def test_every_nob_hill_ambient_lane_stays_on_its_carriageway(nob_hill_scene):
             if off > worst[0]:
                 worst = (off, p)
     assert worst[0] < 0.05, f"an ambient lane centre {worst[0]:.2f} m off the road at {worst[1]}"
+
+
+def _arterial_stop():
+    """grid-arterial's eastbound approach to the (-80, -80) all-way stop, with
+    one car at rest at its line."""
+    from sim.agents import IdmTraffic
+
+    built = SyntheticGrid().build("grid-arterial")
+    traffic = IdmTraffic([], built.speed_limit_mps, ego_route=built.ego_route, ambient=built.ambient_lanes)
+    lane = next(
+        lane for lane in built.ambient_lanes
+        if any(cp.position == (-80.0, -80.0) for cp in lane.control_points)
+        and abs(lane.route.heading_at(0.0)) < 0.1  # eastbound
+    )
+    target = next(cp for cp in lane.control_points if cp.position == (-80.0, -80.0))
+    front = traffic._spawn_ambient(lane.route, target.s - 1.0, speed=0.0)
+    traffic._elapsed = 10.0
+    traffic._waiting[front.id] = ((-80.0, -80.0), 5.0)
+    return built, traffic, lane, target, front
+
+
+def test_an_ego_queued_behind_a_car_is_not_its_rival_at_an_all_way_stop():
+    """The ego came to rest in the queue, inside the waiting ring, before the
+    car ahead of it reached the line: traffic's clock said the ego stopped
+    first, and the car at the line waited for a car physically behind it --
+    for good (grid scenes, dense: 205 s)."""
+    from sim.agents import TrafficWorld, _junction_key
+    from sim.vehicle import VehicleState
+
+    built, traffic, lane, target, front = _arterial_stop()
+    x, y = lane.route.point_at(target.s - 9.0)
+    ego = VehicleState(x=x, y=y, heading=lane.route.heading_at(target.s - 9.0), speed_mps=0.0)
+    traffic._ego_waiting[_junction_key(target.position)] = 4.0
+    world = TrafficWorld(ego=ego, ego_route=built.ego_route, t=10.0)
+    assert traffic._may_take_box(front, target, world)
+
+
+def test_an_ego_waiting_at_another_line_still_goes_first():
+    from sim.agents import TrafficWorld, _junction_key
+    from sim.vehicle import VehicleState
+
+    built, traffic, _lane, target, front = _arterial_stop()
+    ego = VehicleState(x=-78.2, y=-90.0, heading=math.pi / 2, speed_mps=0.0)  # southern approach
+    traffic._ego_waiting[_junction_key(target.position)] = 4.0
+    world = TrafficWorld(ego=ego, ego_route=built.ego_route, t=10.0)
+    assert not traffic._may_take_box(front, target, world)
+
+
+def test_a_car_at_an_all_way_stop_holds_its_line_and_its_turn_while_the_exit_is_full():
+    """Released into a box it cannot leave, a car stops inside it and blocks
+    the cross street -- the second form of the grid jam. It waits at its line,
+    keeping its place in the first-come order, until there is room."""
+    from sim.agents import TrafficWorld
+    from sim.vehicle import VehicleState
+
+    built, traffic, lane, target, front = _arterial_stop()
+    s_c = lane.route.project(target.position)
+    r = traffic._box_r.get((-80, -80), 6.0)
+    blocker = traffic._spawn_ambient(lane.route, s_c + r + 3.0, speed=0.0)
+    assert blocker is not None
+    blocker.parked = True
+    world = TrafficWorld(
+        ego=VehicleState(x=200.0, y=200.0, heading=0.0, speed_mps=0.0), ego_route=built.ego_route, t=10.0
+    )
+    assert not traffic._may_take_box(front, target, world)
+    assert front.id in traffic._waiting
+    traffic._agents.remove(blocker)
+    assert traffic._may_take_box(front, target, world)
+
+
+def test_a_walker_standing_in_the_junction_does_not_hold_an_all_way_stop():
+    """Dense grid scenes (2026-12-09): a walker halted at a crossing, standing
+    inside the junction disc, counted as a vehicle in the box. No car at any
+    line got the box, the car whose nose the walker was waiting on never
+    moved, and the ego stood 205 s. The box is for vehicles."""
+    import dataclasses
+
+    from sim.agents import TrafficWorld
+    from sim.vehicle import VehicleState
+
+    built, traffic, lane, target, front = _arterial_stop()
+    stand = traffic._spawn_ambient(lane.route, target.s + 30.0, speed=0.0)
+    stand.cls = "pedestrian"
+    stand.parked = True
+    stand.state = dataclasses.replace(stand.state, x=-80.0 - 4.0, y=-80.0 + 4.0, speed_mps=0.0)
+    world = TrafficWorld(
+        ego=VehicleState(x=200.0, y=200.0, heading=0.0, speed_mps=0.0), ego_route=built.ego_route, t=10.0
+    )
+    assert traffic._may_take_box(front, target, world)
+
+
+def test_a_car_does_not_come_round_in_front_of_one_driving_into_its_start():
+    """Dense Nob Hill, seed 7 (2026-12-09): a motorcycle at the extract's
+    edge came round at its street's start -- inside a signalled junction's
+    box -- 5.6 m in front of a car crossing it on the green. Each was then in
+    the other's path, 1 m apart, for the rest of the run. The start was clear
+    of bodies; it was not clear of the car about to arrive."""
+    from sim.agents import IdmTraffic, TrafficWorld
+    from sim.route import AmbientLane, Route
+    from sim.vehicle import VehicleState
+
+    east = Route([(0.0, 0.0), (100.0, 0.0)], closed=False)
+    north = Route([(2.0, -60.0), (2.0, 60.0)], closed=False)
+    traffic = IdmTraffic([], 13.0, ambient=[AmbientLane(east, []), AmbientLane(north, [])])
+    moto = traffic._spawn_ambient(east, 98.0, speed=0.0)
+    car = traffic._spawn_ambient(north, 53.0, speed=4.0)  # nose ~4.7 m short of the start
+    far = VehicleState(x=900.0, y=900.0, heading=0.0, speed_mps=0.0)
+    world = TrafficWorld(ego=far, ego_route=None, t=10.0)
+    traffic._come_round(moto, world)
+    assert moto.route is east and moto.s > 90.0, f"came round at s={moto.s:.1f} in front of {car.id}"

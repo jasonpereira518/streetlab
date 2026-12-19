@@ -70,7 +70,10 @@ def test_no_structures_means_nothing_is_ever_apart():
 @pytest.fixture(scope="module")
 def under_the_viaduct():
     """Dense grid-boulevard: every sample of a car on Larkin or Hyde beneath
-    Bush St's deck, as (its speed, whether a deck car is crossing within 8 m)."""
+    Bush St's deck, as (its speed, whether a deck car is crossing within 8 m,
+    whether it is queued: a car going its way in its lane within 12 m ahead).
+    Queued is not stopping for the deck: once the loop bus stopped parking at
+    (-80, -80) for good, Larkin queued under the deck (driving-fixes)."""
     sim = Simulation(SyntheticGrid(), "grid-boulevard", seed=7)
     sim.apply_dict({"id": "d", "cmd": "set_param", "key": "traffic_density", "value": 12.0})
     out = []
@@ -90,11 +93,19 @@ def under_the_viaduct():
                 and abs(math.sin(a.state.heading)) > 0.9
             ):
                 crossing = any(math.hypot(d.state.x - a.state.x, d.state.y - a.state.y) < 8 for d in deck)
-                out.append((a.state.speed_mps, crossing))
+                c, s = math.cos(a.state.heading), math.sin(a.state.heading)
+                queued = any(
+                    o is not a
+                    and math.cos(o.state.heading - a.state.heading) > 0.9
+                    and 0 < (o.state.x - a.state.x) * c + (o.state.y - a.state.y) * s < 12
+                    and abs(-(o.state.x - a.state.x) * s + (o.state.y - a.state.y) * c) < 1.8
+                    for o in agents
+                )
+                out.append((a.state.speed_mps, crossing, queued))
     return out
 
 
 def test_traffic_under_the_viaduct_never_stops_for_the_traffic_over_it(under_the_viaduct):
-    crossings = [v for v, crossing in under_the_viaduct if crossing]
+    crossings = [v for v, crossing, queued in under_the_viaduct if crossing and not queued]
     assert crossings, "no car ever crossed above another: the case went untested"
     assert min(crossings) > 1.0

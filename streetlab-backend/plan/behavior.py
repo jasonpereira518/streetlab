@@ -28,7 +28,7 @@ from enum import Enum
 from typing import Mapping, Sequence
 
 from schema import Detection, SignalState
-from sim.route import ControlPoint, LaneSet, Route
+from sim.route import EXIT_MARGIN_M, ControlPoint, LaneSet, Route, exit_blocked, queued_behind
 from sim.vehicle import VehicleState
 
 #: How far ahead a control point starts to matter at low speed. Comfortably
@@ -198,6 +198,7 @@ LEFT_TURN_SPAN_M = 25.0
 #: `test_creep_headroom_covers_the_tracker_at_full_creep_speed` in
 #: `tests/test_control.py`, which pins the relationship, not these values).
 CREEP_MPS = 2.5
+
 #: A give-way line (`ControlPoint(kind="yield")`: a yield sign, or a junction
 #: nothing governs entered off its priority road). The ego slows to this by
 #: the line, from which a firm stop takes ~4 m, so traffic that turns up late
@@ -654,7 +655,7 @@ class BehaviorFSM:
             and self._oncoming(ego, target, detections)
         ) or (target.kind == "yield" and self._crossing_due(ego, target, detections))
         if target.kind == "stop_sign":
-            self._track_waiters(target, detections)
+            self._track_waiters(ego, target, detections)
             self._note_own_wait(ego, target)
 
         # Already committed and moving through: re-check clearance so a late
@@ -673,7 +674,13 @@ class BehaviorFSM:
         if distance <= STOP_ZONE_M and ego.speed_mps <= STOPPED_MPS:
             self.state = BehaviorState.STOP
             self.dwell_s += dt
-            if not yield_left and self._may_proceed(target, signals, ego, detections, distance=distance):
+            # `_may_proceed` first, so its clocks run and the ego keeps its
+            # turn while it waits for room past the box.
+            if (
+                not yield_left
+                and self._may_proceed(target, signals, ego, detections, distance=distance)
+                and self._exit_has_room(ego, route, target, detections)
+            ):
                 self.state = BehaviorState.CREEP
                 return BehaviorDecision(BehaviorState.CREEP, CREEP_MPS, "yield", target)
             maneuver = "arrived" if target.kind == "arrival" else "stop"
@@ -688,6 +695,21 @@ class BehaviorFSM:
             self.state = BehaviorState.APPROACH
             ceiling = math.hypot(YIELD_APPROACH_MPS, stop_ceiling(distance, ego.speed_mps))
             return BehaviorDecision(BehaviorState.APPROACH, ceiling, "yield", target)
+
+        if (
+            target.kind == "signal"
+            and 0.0 < distance <= STOP_ZONE_M
+            and ego.speed_mps < CREEP_MPS
+            and not self._exit_has_room(ego, route, target, detections)
+        ):
+            # Crawling up to a green behind a slow lead, into an exit that is
+            # full: stop at the line rather than in the box. A car rolling
+            # through at speed keeps the latching below (Jason's scope,
+            # 2026-12-04): stopping a moving car short of a green is its own risk.
+            self.state = BehaviorState.APPROACH
+            return BehaviorDecision(
+                BehaviorState.APPROACH, self._stop_ceiling(target, distance, ego.speed_mps), "stop", target
+            )
 
         if not yield_left and not self._must_stop(target, signals, distance, ego):
             # Rolling through. Latched only once the car is past the point of
@@ -720,13 +742,20 @@ class BehaviorFSM:
             self.stop_profile = (target.id, decel)
         return stop_ceiling(distance, speed, self.stop_profile[1])
 
-    def _track_waiters(self, target: ControlPoint, detections: Sequence[Detection]) -> None:
+    def _track_waiters(
+        self, ego: VehicleState, target: ControlPoint, detections: Sequence[Detection]
+    ) -> None:
         """Note when each vehicle came to rest at another line of this
         all-way stop: at rest, facing the junction, `WAIT_MIN_M`-`WAIT_MAX_M`
-        from its centre. One that leaves the zone is forgotten."""
+        from its centre. One that leaves the zone is forgotten. A pedestrian
+        on the corner is no driver, and a vehicle queued behind the ego cannot
+        go first -- traffic keeps the same rule for the ego (`sim/agents.py`)."""
         cx, cy = target.position
         here = set()
+        me = (ego.x, ego.y, ego.heading)
         for d in detections:
+            if d.cls == "pedestrian" or queued_behind(me, (d.pose.x, d.pose.y, d.pose.heading)):
+                continue
             dist = math.hypot(d.pose.x - cx, d.pose.y - cy)
             toward = math.cos(math.atan2(cy - d.pose.y, cx - d.pose.x) - d.pose.heading)
             if dist > WAIT_MAX_M or toward <= 0.7:
@@ -739,6 +768,22 @@ class BehaviorFSM:
                 self.waiters[d.id] = self.clock_s
         for gone in set(self.waiters) - here:
             del self.waiters[gone]
+
+    @staticmethod
+    def _exit_has_room(
+        ego: VehicleState, route: Route, target: ControlPoint, detections: Sequence[Detection]
+    ) -> bool:
+        """Room on the ego's route past the box at a stop sign or a signal for
+        the whole car plus `EXIT_MARGIN_M`: no vehicle at rest there.
+        Pedestrians are the crossing's and the threat layer's, not this; so
+        is a staged hazard car, which would otherwise hold the ego at its
+        line for as long as it stands (a stalled car: up to 45 s)."""
+        if target.kind not in ("stop_sign", "signal"):
+            return True
+        s_c = route.project(target.position)
+        reach = JUNCTION_CLEAR_M * 0.45 + EGO_LENGTH_M + EXIT_MARGIN_M
+        others = [(d.pose.x, d.pose.y, d.speed_mps) for d in detections if d.cls != "pedestrian" and not d.hazard]
+        return not exit_blocked(route, s_c, s_c + reach, others)
 
     def _note_own_wait(self, ego: VehicleState, target: ControlPoint) -> None:
         """When the ego came to rest at this all-way stop, by the same rule as
@@ -1040,6 +1085,8 @@ class BehaviorFSM:
         """
         tx, ty = target.position
         for d in detections:
+            if d.cls == "pedestrian":
+                continue  # someone crossing in front is the crossing's and the threat layer's
             dist = math.hypot(d.pose.x - tx, d.pose.y - ty)
             if dist > JUNCTION_CLEAR_M:
                 continue

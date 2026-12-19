@@ -138,7 +138,7 @@ export function placeholder(
 ): void {
   text(ctx, message, w / 2, h / 2, {
     size: 11,
-    color: color.textFaint,
+    color: color.textMuted,
     align: 'center',
     baseline: 'middle',
   });

@@ -1585,6 +1585,9 @@ class Simulation:
         if mode == "noisy-truth" and self.perception_mode != mode:
             self._noisy.reset()
         self.perception_mode = mode
+        assessor = getattr(self._planner, "assessor", None)
+        if assessor is not None:
+            assessor.trust_speed = mode == "ground-truth"
 
     def _cmd_run_summary(self, command) -> CommandOutcome:
         s = self._emit_summary(complete=False)

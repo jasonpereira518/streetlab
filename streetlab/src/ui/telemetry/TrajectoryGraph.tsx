@@ -57,7 +57,7 @@ export function TrajectoryGraph() {
         m === 0 ? '0' : `${m > 0 ? '+' : '-'}${Math.abs(m).toFixed(decimals)}`,
         padL - 5,
         y,
-        { size: 8, color: color.textFaint, align: 'right', baseline: 'middle' },
+        { size: 8, color: color.textMuted, align: 'right', baseline: 'middle' },
       );
     }
 
@@ -126,7 +126,7 @@ export function TrajectoryGraph() {
     for (const t of [T_MIN, 0, tMax]) {
       text(ctx, `${t > 0 ? '+' : ''}${t}s`, toX(t), height - 4, {
         size: 8.5,
-        color: color.textFaint,
+        color: color.textMuted,
         align: t === T_MIN ? 'left' : t === 0 ? 'center' : 'right',
         baseline: 'bottom',
       });
@@ -150,11 +150,11 @@ export function TrajectoryGraph() {
         baseline: 'middle',
       });
     }
-  });
+  }, { animated: true });
 
   return (
     <TelemetryCard title="Trajectory" badge="lateral m">
-      <canvas ref={ref} />
+      <canvas ref={ref} role="img" aria-label="Trajectory: planned lateral offset against any cut-in, over time" />
     </TelemetryCard>
   );
 }

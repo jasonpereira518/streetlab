@@ -52,9 +52,17 @@ export function ConnectionErrorOverlay({ failure, onRetry, onUseMock }: Props) {
         <p className="startup-title startup-title--error">{copy.title}</p>
         <p className="startup-body">{copy.body}</p>
         <p className="startup-reason">{failure.detail}</p>
-        <button type="button" className="startup-fallback" onClick={onRetry}>
-          {failure.kind === 'idle_kicked' || failure.kind === 'time_up' ? 'Rejoin the line' : 'Retry'}
-        </button>
+        {failure.kind === 'protocol_mismatch' ? (
+          // The copy says "Reload": retrying the socket would meet the same
+          // server with the same stale page.
+          <button type="button" className="startup-fallback" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        ) : (
+          <button type="button" className="startup-fallback" onClick={onRetry}>
+            {failure.kind === 'idle_kicked' || failure.kind === 'time_up' ? 'Rejoin the line' : 'Retry'}
+          </button>
+        )}
         <button type="button" className="startup-secondary" onClick={onUseMock}>
           Use offline demo instead
         </button>

@@ -22,7 +22,18 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol, runtime_checkable
 
 from schema import SignalState, Size
-from sim.route import EGO_LANE_ID, AmbientLane, ControlPoint, Junction, Lane, LaneSet, Route
+from sim.route import (
+    EGO_LANE_ID,
+    EXIT_MARGIN_M,
+    AmbientLane,
+    ControlPoint,
+    Junction,
+    Lane,
+    LaneSet,
+    Route,
+    exit_blocked,
+    queued_behind,
+)
 from sim.vehicle import BicycleModel, VehicleState
 from sim.levels import Levels
 
@@ -876,19 +887,23 @@ class IdmTraffic(ScriptedTraffic):
         self._arrive_able_to_stop(agent)
         return agent
 
-    def _tail_clear(self, agent: Agent) -> bool:
-        """Nothing but its own lane's traffic is in the sweep of the tight
-        corner `agent` is about to take, or will be within `_TAIL_CLEAR_S`
-        accelerating as IDM does. True away from one."""
+    def _tight_turns_of(self, agent: Agent) -> list[tuple[float, float, np.ndarray]]:
         key = (id(agent.route), agent.size.length)
         turns = self._turns.get(key)
         if turns is None:
             turns = self._turns[key] = _tight_turns(agent.route, agent.size.length)
+        return turns
+
+    def _tail_clear(self, agent: Agent) -> bool:
+        """Nothing but its own lane's traffic is in the sweep of the tight
+        corner `agent` is about to take, or will be within `_TAIL_CLEAR_S`
+        accelerating as IDM does. True away from one."""
+        at = agent.s
         n = agent.route.length_m
-        for lo, hi, boxes in turns:
-            if not 0.0 <= (agent.s - lo) % n <= hi - lo:
+        for lo, hi, boxes in self._tight_turns_of(agent):
+            if not 0.0 <= (at - lo) % n <= hi - lo:
                 continue
-            lx, ly = agent.route.point_at(agent.s)
+            lx, ly = agent.route.point_at(at)
             nx, ny = lateral_unit(agent.route, agent.s)
             for other in self._agents:
                 if other is agent or other.route is agent.route or other.cls == "pedestrian":
@@ -902,9 +917,19 @@ class IdmTraffic(ScriptedTraffic):
                 body = np.array(_box(st.x, st.y, st.heading, other.size.length, other.size.width))
                 if _box_separation(boxes, body).min() < _TAIL_MARGIN_M:
                     return False
+                # No further than its own stop line's wall: a car waiting at
+                # another line of the junction is not about to drive through,
+                # and reading it so held a bus at an all-way stop for good
+                # (dense boulevard, seed 7).
                 ahead = [
                     other.route.point_at(
-                        other.s + min(st.speed_mps * k + 0.5 * _IDM_MAX_ACCEL * k * k, max(st.speed_mps, other.target_speed_mps) * k) + d
+                        other.s
+                        + min(
+                            st.speed_mps * k + 0.5 * _IDM_MAX_ACCEL * k * k,
+                            max(st.speed_mps, other.target_speed_mps) * k,
+                            other.control_gap_m,
+                        )
+                        + d
                     )
                     for k in [0.5 * j for j in range(1, int(2 * _TAIL_CLEAR_S) + 1)]
                     for d in (0.0, other.size.length / 2)
@@ -1132,6 +1157,17 @@ class IdmTraffic(ScriptedTraffic):
             near = np.array(_box(st.x, st.y, st.heading, other.size.length, other.size.width))
             if _box_separation(body, near).min() < _COME_ROUND_CLEAR_M:
                 return
+            # Nor in front of one about to drive into it: a street's start
+            # can lie inside a junction's box, and a motorcycle came round
+            # 5.6 m ahead of a car crossing it on its green (dense Nob Hill).
+            if st.speed_mps > _STANDSTILL_MPS:
+                ahead = np.array([
+                    other.route.point_at(other.s + st.speed_mps * k + d)
+                    for k in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0)
+                    for d in (0.0, other.size.length / 2)
+                ])
+                if _point_box_distance(ahead, body).min() < other.size.width / 2 + _COME_ROUND_CLEAR_M:
+                    return
         agent.route = route
         agent.s = start
         agent.cleared_control_id = None
@@ -1531,6 +1567,18 @@ class IdmTraffic(ScriptedTraffic):
         else:
             state = world.signals.get(target.id)
             must_stop = _signal_says_stop(state, gap, speed)
+            # A green into a full exit is a stop at the line, judged afresh
+            # each tick, until the car is over it: past that it is committed.
+            # The car's own reference, not its nose: a car stopped for the
+            # line already has its nose about on it, and a nose rule let it
+            # creep straight back out into the box (measured, staged).
+            if (
+                not must_stop
+                and _phase(state) == "green"
+                and 0.0 < gap <= speed**2 / (2 * _IDM_COMFORT_DECEL) + _STOP_ZONE_M
+                and not self._exit_has_room(agent, target, world)
+            ):
+                must_stop = True
         if must_stop:
             agent.control_gap_m = max(0.0, gap + _IDM_MIN_GAP_M - _STOP_SHORT_M)
 
@@ -1580,9 +1628,13 @@ class IdmTraffic(ScriptedTraffic):
         centre = target.position
         key = _junction_key(centre)
         r_box = self._box_r.get(key, math.dist(centre, agent.route.point_at(target.s)) - 0.5)
+        # Vehicles only: a walker halted at a crossing inside the disc held
+        # every line of the junction, for good (dense grid scenes, 205 s).
         inside = [
             o for o in self._agents
-            if o is not agent and math.dist(centre, (o.state.x, o.state.y)) < r_box
+            if o is not agent
+            and o.cls != "pedestrian"
+            and math.dist(centre, (o.state.x, o.state.y)) < r_box
         ]
         ego = (world.ego.x, world.ego.y)
         holder = self._box_holder.get(key)
@@ -1623,7 +1675,12 @@ class IdmTraffic(ScriptedTraffic):
             and not (o.route is agent.route and 0 < (agent.s - o.s) % loop < WAIT_MAX_M)
         ]
         ego_since = self._ego_waiting.get(key)
-        if ego_since is not None:
+        # The ego queued behind this one on its own approach is no rival
+        # either: it can come to rest inside the ring before this car reaches
+        # the line, and then this car waited for a car behind it, for good.
+        if ego_since is not None and not queued_behind(
+            (agent.state.x, agent.state.y, h), (world.ego.x, world.ego.y, world.ego.heading)
+        ):
             rivals.append((ego_since, ego))
         for since, (px, py) in rivals:
             if since < mine - STOP_TIE_S:
@@ -1632,7 +1689,25 @@ class IdmTraffic(ScriptedTraffic):
                 dx, dy = px - agent.state.x, py - agent.state.y
                 if math.cos(h) * dy - math.sin(h) * dx < 0:  # on my right
                     return False
-        return True
+        # Its turn, but no room past the box: it holds at its line, keeping
+        # its place, rather than stopping inside and blocking the cross street.
+        return self._exit_has_room(agent, target, world)
+
+    def _exit_has_room(self, agent: Agent, target: ControlPoint, world: TrafficWorld) -> bool:
+        """Room on `agent`'s own route past the box at `target` for the whole
+        car plus `EXIT_MARGIN_M`: nothing at rest there, the ego included.
+        Read along the route, so a turner looks round its corner."""
+        centre = target.position
+        r = self._box_r.get(_junction_key(centre))
+        if r is None:
+            p = min(self._junctions, key=lambda j: math.dist(j.centre, centre), default=None)
+            near = p is not None and math.dist(p.centre, centre) <= p.radius_m + _CONTROL_REACH_M
+            r = p.radius_m if near else 6.0
+        reach = r + agent.size.length + EXIT_MARGIN_M
+        s_c = agent.route.project(centre)
+        others = [(o.state.x, o.state.y, o.state.speed_mps) for o in self._near(centre, reach + 10.0) if o is not agent]
+        others.append((world.ego.x, world.ego.y, world.ego.speed_mps))
+        return not exit_blocked(agent.route, s_c, s_c + reach, others)
 
     def _through(self, holder: tuple[Agent, float], centre, r_box: float) -> bool:
         """Whether the car that took a box has cleared it: past the centre and
@@ -1788,6 +1863,13 @@ class IdmTraffic(ScriptedTraffic):
         for who, state, length in rivals:
             rn = self._next_pass.get("ego" if who == "ego" else id(who))
             if rn is None or rn[0].key != p.key:
+                continue
+            if agent.cls != "pedestrian" and getattr(who, "cls", None) == "pedestrian":
+                # Gaps are for vehicles. A walker in or stepping into this lane
+                # is a leader (`_cross_route_leader`); read as uncontrolled
+                # through traffic, the pavement's stream starved a stop sign
+                # (dense grid loop, 91 s), and a walker stopped for a bus held
+                # the bus that held it (dense boulevard).
                 continue
             c = math.cos(state.heading - h)
             r_entry, r_eta = rn[1], rn[2]
@@ -2325,6 +2407,15 @@ def _intrusion_gap(me: Agent, other: VehicleState, size: Size) -> float:
                 nearest = min(nearest, ahead)
             continue
         # Where the route is that far on, and how far off it the point lies.
+        # One step along the route's tangent first: level with a sharp corner
+        # (a walker's pavement turning 90 degrees) the point is beside the leg
+        # before it, and the next leg's tangent line put a car 2.4 m off the
+        # path in it (dense grid loop: the walkers waited on the ego for good).
+        qx, qy = me.route.point_at(me.s + ahead)
+        qh = me.route.heading_at(me.s + ahead)
+        ahead += (px - qx) * math.cos(qh) + (py - qy) * math.sin(qh)
+        if not half < ahead < _IDM_HORIZON_M:
+            continue
         qx, qy = me.route.point_at(me.s + ahead)
         qh = me.route.heading_at(me.s + ahead)
         if abs(-(px - qx) * math.sin(qh) + (py - qy) * math.cos(qh)) < corridor:

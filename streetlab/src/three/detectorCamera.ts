@@ -235,6 +235,7 @@ export function createDetectorCamera(
   // World geometry only: no overlays, no ego, whatever the UI toggles say.
   setDetectorLayers(camera);
   const target = new THREE.RenderTarget(width, height);
+  const DETECTOR_SAMPLES = 4;
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext('2d');
   let busy = false;
@@ -309,7 +310,21 @@ export function createDetectorCamera(
         renderer.setOutputRenderTarget(target);
         renderer.setRenderTarget(target);
         targetBusy = true;
-        await renderer.renderAsync(scene, camera);
+        // The tonemap + encode below runs through three's internal
+        // frame-buffer target, which three creates with the renderer's own
+        // MSAA count. The renderer runs without MSAA (the display chain
+        // carries its own 4x), but the detector has always seen a 4x scene
+        // and its frames must not change, so its pass gets 4x back.
+        // ponytail: writes three's private `_samples`; `capture_frametimes.mjs
+        // --equiv` (detector JPEG hash) catches an upgrade that renames it.
+        const samples = renderer as unknown as { _samples: number };
+        const ownSamples = samples._samples;
+        samples._samples = DETECTOR_SAMPLES;
+        try {
+          await renderer.renderAsync(scene, camera);
+        } finally {
+          samples._samples = ownSamples;
+        }
 
         // Restore the instant the render pass finishes, not in `finally`
         // after the GPU readback and JPEG encode below. readRenderTargetPixelsAsync
@@ -367,7 +382,10 @@ export function createDetectorCamera(
           pixels.buffer, pixels.byteOffset, pixels.byteLength,
         );
         if (flip) flipRowsInPlace(rgba, width, height);
-        ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
+        // A clamped view of the same bytes: putImageData copies them anyway,
+        // so copying ~1 MB first, 10 times a second, bought nothing.
+        const clamped = new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength);
+        ctx.putImageData(new ImageData(clamped, width, height), 0, 0);
         const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
         const buffer = new Uint8Array(await blob.arrayBuffer());
 
