@@ -362,3 +362,72 @@ def test_the_live_loop_stops_within_the_modelled_distance(speed):
     expected = stopping_distance(speed)
     assert distance <= expected + 1e-6, f"stopped in {distance:.2f} m, longer than modelled {expected:.2f} m"
     assert distance >= expected * 0.97, f"model is {expected / distance:.2f}x the measured {distance:.2f} m"
+
+
+def test_the_ego_gets_past_a_stalled_car_just_beyond_a_junction():
+    """The box rule holds the ego at its line while its exit is full. A
+    broken-down car (`stalled_vehicle`, which clears after `STALLED_LIFE_S`)
+    parked just past the box fills it: the ego must still get past that spot,
+    untouched, once the car clears -- no new deadlock from holding the line.
+
+    Measured 2026-12-09, before the box rule: a stalled car that NEVER clears,
+    parked just round a corner, held the ego for good, 8 m short of its line.
+    Every grid-loop junction is a corner, so there is no straight exit to
+    stage on; that pre-existing limit is reported, not fixed, here."""
+    from sim.events import _place
+
+    sim = Simulation(SyntheticGrid(), "grid-loop", seed=1)
+    route = sim.scene.ego_route
+    stop = next(cp for cp in sim.scene.control_points if cp.kind == "stop_sign")
+    while not 60.0 < route.signed_gap(route.project((sim.world.ego.x, sim.world.ego.y)), stop.s) < 90.0:
+        sim.step()
+    assert sim.apply_dict({"id": "h", "cmd": "inject_hazard", "kind": "stalled_vehicle"}).ok
+    stalled = next(a for a in sim._traffic.agents if a.id.startswith(HAZARD_ID_PREFIX))
+    _place(stalled, route, route.project(stop.position) + 6.3 + 3.0)
+    spot = stalled.s
+    closest = math.inf
+    for _ in range(int(75.0 / DT)):
+        sim.step()
+        if stalled in sim._traffic.agents:
+            closest = min(closest, separation(sim.world.ego, EGO_SIZE, stalled.state, stalled.size))
+        ego_s = route.project((sim.world.ego.x, sim.world.ego.y))
+        if route.signed_gap(spot, ego_s) > 5.0:
+            break
+    assert route.signed_gap(spot, ego_s) > 5.0, "never got past the stalled car's spot"
+    assert closest > 0.0
+
+
+def _noisy_runner_min_separation(seed: int) -> float:
+    """The grid red-light runner under noisy-truth perception, staged as the
+    sweep stages it: the ego's closest approach to it over 20 s."""
+    kind = "red_light_runner"
+    rng = random.Random(seed * 1000 + sum(map(ord, kind)) % 97)
+    sim = _sim("grid", seed, None, kind)
+    sim._set_mode("noisy-truth")
+    for _ in range(int(rng.uniform(0.0, 40.0) / DT)):
+        sim.step()
+    assert _stage(sim, kind)
+    sep = math.inf
+    for _ in range(int(20.0 / DT)):
+        sim.step()
+        for a in sim._traffic.agents:
+            if a.id.startswith(f"{HAZARD_ID_PREFIX}{kind}_"):
+                sep = min(sep, separation(sim.world.ego, EGO_SIZE, a.state, a.size))
+    return sep
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", [1, 2, 3, 8])
+def test_braking_aware_windows_never_bring_a_noisy_runner_closer(seed, monkeypatch):
+    """Final review (2026-12-12): under noisy-truth the tracked runner read
+    braking it was not doing, its window was dropped as a car stopping for
+    its red, and the ego came closer to it than with the rule off -- on seed
+    3 a clean miss (+0.02 m) became -2.73 m. These are the four seeds that
+    got worse. The rule may never cost the ego separation from a car that
+    does not stop."""
+    with_rule = _noisy_runner_min_separation(seed)
+    import plan.hazard as hazard
+
+    monkeypatch.setattr(hazard, "BRAKING_MIN_MPS2", math.inf)
+    without = _noisy_runner_min_separation(seed)
+    assert with_rule >= without - 0.05, (with_rule, without)

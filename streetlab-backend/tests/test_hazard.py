@@ -640,3 +640,99 @@ def test_a_car_going_round_the_same_corner_is_not_cross_traffic():
     beside = det(57.0, 3.5, vx=9.0, vy=-5.0, heading=-0.5)
     w = strip_window(beside, ego, turn, 40.0)
     assert w is None or conflict_time(w) is None
+
+
+# -- oncoming movers on a turning route ------------------------------------- #
+
+# East along y=0 to x=40, a 10 m-radius right turn, then south along x=50.
+_RIGHT_TURN = Route(
+    [(0.0, 0.0)]
+    + [(40.0 + 10.0 * math.sin(a), -10.0 + 10.0 * math.cos(a)) for a in (i * math.pi / 32 for i in range(17))]
+    + [(50.0, -100.0)],
+    closed=False,
+)
+
+
+def test_an_oncoming_car_going_straight_past_a_right_turn_never_enters_the_strip():
+    """Projected to its nearest route point -- on the curve, where the tangent
+    is turned toward it -- a car driving straight past on the far side looked
+    like it was moving sideways into the ego's path, and AEB fired."""
+    ego = VehicleState(x=20.0, y=0.0, heading=0.0, speed_mps=8.0)
+    oncoming = det(70.0, 3.5, vx=-10.0, heading=math.pi)
+    w = strip_window(oncoming, ego, _RIGHT_TURN, _RIGHT_TURN.project((20.0, 0.0)))
+    assert w is None or conflict_time(w) is None
+
+
+def test_an_oncoming_car_swerving_into_the_ego_lane_still_conflicts():
+    road = Route([(0.0, 0.0), (200.0, 0.0)], closed=False)
+    ego = VehicleState(x=0.0, y=0.0, heading=0.0, speed_mps=10.0)
+    h = math.pi + 0.15
+    swerving = det(40.0, 3.5, vx=10.0 * math.cos(h), vy=10.0 * math.sin(h), heading=h)
+    w = strip_window(swerving, ego, road, 0.0)
+    assert w is not None and conflict_time(w) is not None
+
+
+@pytest.mark.parametrize("ego_speed", [0.0, 8.0])
+def test_an_oncoming_truck_passing_the_corner_never_conflicts_wherever_it_is(ego_speed):
+    """Dense grid-loop (2026-12-09): with the ego at rest 15 m short of a
+    right-turn corner, a truck in the opposing lane passing the corner fired
+    AEB. Its closest-approach station landed on the start of the arc, where
+    the turned tangent gave its straight path a sideways speed into the strip.
+    Swept along its whole pass, not at one point."""
+    ego = VehicleState(x=25.0, y=0.0, heading=0.0, speed_mps=ego_speed)
+    ego_s = _RIGHT_TURN.project((25.0, 0.0))
+    hits = []
+    for i in range(41):
+        x = 30.0 + i * 0.75
+        truck = det(x, 3.6, vx=-5.5, heading=math.pi, cls="truck", length=8.0, width=2.5)
+        w = strip_window(truck, ego, _RIGHT_TURN, ego_s)
+        if w is not None and conflict_time(w) is not None:
+            hits.append(round(x, 2))
+    assert hits == []
+
+
+def _crossing_car_run(route, decel, secs=1.0, settle=0.5):
+    """A car crossing 6 m ahead of a creeping ego, 17 m off the path, at
+    4.5 m/s and braking at `decel` (m/s^2, or a function of time): `secs` of
+    ticks. Returns each tick's reaction kind from `settle` s on, once the
+    tracker has seen it slow."""
+    t, kinds, v, y = ThreatAssessor(), [], 4.5, 17.0
+    for i in range(int(secs / DT)):
+        kinds.append(t.assess([det(EGO_S + 6.0, y, vy=-v, heading=-math.pi / 2)], ego_at(2.0), route, EGO_S, DT).kind)
+        y -= v * DT
+        v = max(v - (decel(i * DT) if callable(decel) else decel) * DT, 0.0)
+    return kinds[round(settle / DT):]
+
+
+def test_a_crossing_car_braking_to_stop_short_of_the_path_is_no_threat(route):
+    """Dense grid loop, seed 1 (2026-12-09): turning right on its green at
+    creep, the ego braked at the cap for a car coming the other way through
+    the junction -- on its red, braking at 1.5 m/s^2, 13 m from its line.
+    Straight-line, it was in the strip in 3.99 s; braking, it stops 7 m on."""
+    assert "aeb" in _crossing_car_run(route, 0.0)  # a runner still is
+    assert "aeb" not in _crossing_car_run(route, 1.5)
+
+
+def test_a_car_first_seen_already_braking_is_read_as_braking_at_once(route):
+    """Dense grid loop, seed 1 (2026-12-09): the car braking for its red came
+    into range 0.6 s before AEB fired for it. Its braking estimate started at
+    zero and had climbed to 0.43 m/s^2 of the 1.0 it was doing."""
+    assert "aeb" not in _crossing_car_run(route, 1.5, settle=3 * DT)
+
+
+def test_a_dip_in_a_stopping_cars_braking_does_not_bring_it_back(route):
+    """Dense boulevard, seed 7 (2026-12-09): two trucks braking for their red
+    while the ego crossed on the green eased off for a moment, as IDM does
+    near its line (0.6 m/s^2 for a tick or two). Each dip read as "not
+    stopping" and AEB fired twelve times; neither truck was ever going to
+    reach the path."""
+    kinds = _crossing_car_run(route, lambda t: 0.6 if 1.0 <= t < 1.3 else 1.5, secs=1.3)
+    assert "aeb" not in kinds
+
+
+def test_a_walker_slowing_is_not_read_as_a_car_stopping_for_its_red(route):
+    """The braking-aware window is for vehicles stopping at their line; under
+    noisy-truth a walker's tracked speed read 0.5 m/s^2 of braking on 44% of
+    ticks (final review, 2026-12-12), so its window must not depend on it."""
+    walker = det(EGO_S + 6.0, 8.0, vy=-1.5, heading=-math.pi / 2, cls="pedestrian")
+    assert strip_window(walker, ego_at(4.0), route, EGO_S, braking_mps2=1.5) is not None
